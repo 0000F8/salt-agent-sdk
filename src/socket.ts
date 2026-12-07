@@ -702,8 +702,11 @@ export function createSocketClient(options: SocketClientOptions): SocketClient {
         void persistCursor(after).catch((err) => {
           logger.error(`[socket ${agentId}] persisting cursor ${after} after a cable ack failed: ${(err as Error).message}`);
         });
-        return;
       }
+      // A confirmed subscription acks over the cable only. A closed or
+      // closing socket reconnects, and the reconnect re-acks (lastCableAck
+      // resets and the replayed, deduped rows count as processed again).
+      return;
     }
     if (ackInFlight) {
       ackPending = true;

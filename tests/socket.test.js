@@ -1305,3 +1305,59 @@ test("with no confirmed subscription the ack falls back to the HTTP endpoint, an
   assert.match(fetchCalls[0], /after=801/);
   assert.deepStrictEqual(cable.performs, []);
 });
+
+test("a cable ack lost to a dropped connection is re-sent after the reconnect, when the server replays the already-seen row", async (t) => {
+  const agentKeys = await sdk.generateKeypair("agent-pass-reack");
+  const AGENT_ID = "ws-reack";
+  const store = sdk.createIdentityStore(tempStore());
+  store.register({ saltAppId: AGENT_ID, username: "helper", apiKey: "the-key", publicKey: agentKeys.publicKey, privateKey: agentKeys.privateKey });
+  const { client } = baseIdentitiesAndClient(AGENT_ID, "secret-agent");
+  const armored = await encryptForPublicKey("hi", agentKeys.publicKey);
+  const row = updateRow(201, AGENT_ID, "secret-agent", "message", {
+    chat: { id: "chat-1" },
+    message: { chat_id: "chat-1", message_id: "m-1", message: armored, sender_message: armored, user: { id: "human-1", username: "dan", account_type: "User" }, created_at: new Date().toISOString() },
+  });
+  const fetchCalls = [];
+  const fetchImpl = async (url) => {
+    fetchCalls.push(url);
+    return jsonResponse({ updates: [], cursor: 0 });
+  };
+  let subscribes = 0;
+  const cable = startCableServer({
+    onSubscribe(ws, identifier) {
+      subscribes += 1;
+      sendConfirm(ws, identifier);
+      sendFrame(ws, identifier, row); // the server never saw an ack, so it replays on every connection
+      sendFrame(ws, identifier, { type: "replay_done", cursor: 201 });
+    },
+  });
+  t.after(() => cable.close());
+  const handled = [];
+  const socket = sdk.createSocketClient({
+    host: `http://127.0.0.1:${cable.port()}`,
+    apiKey: "the-key",
+    agentId: AGENT_ID,
+    client,
+    identities: store,
+    pgpPassphrase: agentKeys ? "agent-pass-reack" : "",
+    logger: silent,
+    cursorStore: sdk.MemoryCursorStore(),
+    dedupeStore: sdk.MemoryDedupeStore(),
+    fetchImpl,
+    minBackoffMs: 20,
+    maxBackoffMs: 60,
+    onMessage: async (ctx) => {
+      handled.push(ctx);
+    },
+  });
+  t.after(() => socket.stop());
+  socket.start();
+  await waitFor(() => cable.performs.length >= 1);
+  // Drop the connection and discard what the "server" saw: the ack was lost.
+  cable.performs.length = 0;
+  cable.connections[0].close();
+  await waitFor(() => subscribes >= 2 && cable.performs.length >= 1, 3000);
+  assert.deepStrictEqual(cable.performs.map((p) => p.after), [201], "the reconnect re-acks the deduped row");
+  assert.strictEqual(handled.length, 1, "the replayed row is deduped, not dispatched twice");
+  assert.strictEqual(fetchCalls.length, 0, "no HTTP ack while a subscription is confirmed");
+});
