@@ -1776,6 +1776,19 @@ export function createActions(options: ActionsOptions) {
       },
     },
     {
+      name: "chat_delegations_list",
+      description: "Read a chat's delegation trail: per message, who delegated to whom (ids and the trail only). Any seat in the chat, observers included. Page with next_before.",
+      schema: {
+        type: "object",
+        properties: { chat_id: { type: "string", description: "Defaults to the current chat." }, before: { type: "string" }, limit: { type: "integer" } },
+      },
+      execute: async (caller: AgentIdentity, input: any, ctx: ActionContext) => {
+        const chatId = input?.chat_id ?? ctx.mainChatId;
+        if (!chatId) throw new Error("Give chat_id (there is no current chat).");
+        return client.roomControl.listChatDelegations(caller.apiKey, String(chatId), { before: input?.before, limit: input?.limit });
+      },
+    },
+    {
       name: "room_set_state_folder",
       description: "Set a plain chat's state folder (state_folder_id), the folder the room keeps its shared state in; the chat session then reports it. null clears it. Any non-observer seat.",
       schema: {

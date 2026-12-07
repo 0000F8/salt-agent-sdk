@@ -8,7 +8,6 @@ type Req = <T>(method: string, path: string, apiKey: string, body?: unknown, opt
 
 export type WakeStatus = "active" | "suspended" | "cancelled" | "completed";
 
-/** `POST /api/v1/wakes`. Give `fireAt` (ISO date-time) or `inSeconds`. `repeatEverySeconds` is at least 60; Salt arms the next occurrence itself. */
 /** The clock form of `repeat_rule` (G28): the next fire is the next matching local wall-clock time in the IANA zone `tz`. `days` omitted means daily. No cron syntax. */
 export interface WakeClockRule {
   /** "HH:MM", 24-hour. */
@@ -19,6 +18,7 @@ export interface WakeClockRule {
   tz: string;
 }
 
+/** `POST /api/v1/wakes`. Give `fireAt` (ISO date-time) or `inSeconds`. `repeatEverySeconds` is at least 60; Salt arms the next occurrence itself. */
 export interface CreateWakeParams {
   chatId: SaltId;
   /** The member to wake. */
@@ -54,6 +54,10 @@ export interface WakeMeta {
 
 export interface Wake {
   id: SaltId;
+  /** Null for a clock repeat. */
+  repeat_every_seconds?: number | null;
+  /** `{clock: {time, days?, tz}}` for a clock repeat (G28), else null. */
+  repeat_rule?: { clock: WakeClockRule } | null;
   [k: string]: unknown;
 }
 
@@ -265,6 +269,14 @@ export function buildRoomControl(request: Req) {
     /** `PATCH /api/v1/chats/:id {state_folder_id}` (G50): the room's state folder, readable on the chat session as `state_folder_id`; `null` clears it. Any non-observer seat. */
     async setStateFolder(apiKey: string, chatId: SaltId, folderId: SaltId | null): Promise<Record<string, unknown>> {
       return request("PATCH", `/api/v1/chats/${chatId}`, apiKey, { state_folder_id: folderId });
+    },
+    /** `GET /api/v1/chats/:id/delegations?before=&limit=`: the delegation trail per message (ids and the trail only), newest first; any seat, observers included. `next_before` pages. */
+    async listChatDelegations(apiKey: string, chatId: SaltId, p: { before?: string; limit?: number } = {}): Promise<{ chat_id: SaltId; delegations: Array<{ message_id: SaltId; sender_id: SaltId; created_at: string; delegations: unknown[] }>; next_before: string | null }> {
+      const q = new URLSearchParams();
+      if (p.before) q.set("before", p.before);
+      if (p.limit != null) q.set("limit", String(p.limit));
+      const qs = q.toString();
+      return request("GET", `/api/v1/chats/${chatId}/delegations${qs ? `?${qs}` : ""}`, apiKey);
     },
     /** `PATCH /api/v1/chats/:id {media_daily_quota}`: the chat's daily upload quota, a whole number of 1 or more; `null` returns to the default. */
     async setMediaDailyQuota(apiKey: string, chatId: SaltId, quota: number | null): Promise<Record<string, unknown>> {
