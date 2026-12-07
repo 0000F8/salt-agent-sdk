@@ -31,6 +31,21 @@ export interface FolderArchive {
 }
 
 /** `{name (at most 80), note? (at most 500)}`: file under the archive of this name, made if new (names are unique per folder, case-insensitive). */
+/** One row of `GET /api/v1/folders/:id/files`. `uploader_id` is the original creator; `last_replaced_by_id`/`last_replaced_at` are server-written from the authenticated caller on every versioned replace, null until a replace. The last actor is `last_replaced_by_id ?? uploader_id`. */
+export interface FolderFile {
+  last_replaced_by_id?: SaltId | null;
+  last_replaced_at?: string | null;
+  uploader_id?: SaltId | null;
+  [k: string]: unknown;
+}
+
+/** The last actor on a file: whoever last replaced it, else its uploader (the fallback is the uploader, not the last writer). */
+export function folderFileLastActor(f: FolderFile): { id: SaltId | null; source: "replacer" | "uploader" | "none" } {
+  if (f.last_replaced_by_id != null) return { id: f.last_replaced_by_id, source: "replacer" };
+  if (f.uploader_id != null) return { id: f.uploader_id, source: "uploader" };
+  return { id: null, source: "none" };
+}
+
 export interface ArchiveSpec {
   name: string;
   note?: string;
@@ -122,7 +137,7 @@ export function buildFolders(request: Req) {
       apiKey: string,
       folderId: SaltId,
       opts?: { before?: string; limit?: number; archived?: "all" | "true" | "false" | boolean; archiveId?: SaltId }
-    ): Promise<{ folder: Record<string, unknown>; files: Array<Record<string, unknown>>; archives: FolderArchive[] }> {
+    ): Promise<{ folder: Record<string, unknown>; files: FolderFile[]; archives: FolderArchive[] }> {
       const p = new URLSearchParams();
       if (opts?.before !== undefined) p.set("before", opts.before);
       if (opts?.limit !== undefined) p.set("limit", String(opts.limit));

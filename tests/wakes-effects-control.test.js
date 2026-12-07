@@ -140,3 +140,17 @@ test("the dispatcher hands a wake envelope to onWake with the idempotency key", 
   assert.strictEqual(seen[0].identity, identity);
   assert.strictEqual(seen[0].sealedPayload, "ct");
 });
+
+test("G28 wakes.create sends the clock repeat_rule; G50 setStateFolder patches the chat; G18 isEffectRefused", async () => {
+  const { calls, client } = make();
+  await client.wakes.create("k", { chatId: "c1", agentId: "a1", fireAt: "2026-12-08T20:00:00Z", repeatClock: { time: "20:00", days: ["tue"], tz: "Europe/Berlin" } });
+  assert.deepStrictEqual(calls[0].body, { chat_id: "c1", agent_id: "a1", fire_at: "2026-12-08T20:00:00Z", repeat_rule: { clock: { time: "20:00", days: ["tue"], tz: "Europe/Berlin" } } });
+  await client.roomControl.setStateFolder("k", "c1", "f9");
+  await client.roomControl.setStateFolder("k", "c1", null);
+  assert.deepStrictEqual(calls[1], { url: "/api/v1/chats/c1", method: "PATCH", body: { state_folder_id: "f9" } });
+  assert.deepStrictEqual(calls[2].body, { state_folder_id: null });
+  assert.strictEqual(sdk.isEffectRefused({ status: 422, code: "effect_refused" }), true);
+  assert.strictEqual(sdk.isEffectRefused({ status: 409, code: "effect_refused" }), false);
+  assert.strictEqual(sdk.folderFileLastActor({ uploader_id: "u1", last_replaced_by_id: "u2" }).id, "u2");
+  assert.deepStrictEqual(sdk.folderFileLastActor({ uploader_id: "u1", last_replaced_by_id: null }), { id: "u1", source: "uploader" });
+});

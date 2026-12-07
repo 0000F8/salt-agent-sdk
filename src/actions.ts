@@ -1573,6 +1573,12 @@ export function createActions(options: ActionsOptions) {
           fire_at: { type: "string", description: "ISO 8601 date-time." },
           in_seconds: { type: "integer", description: "Instead of fire_at." },
           repeat_every_seconds: { type: "integer", description: "At least 60." },
+          repeat_clock: {
+            type: "object",
+            description: "Repeat at a clock time in a named zone instead (no cron): {time: \"HH:MM\", days?: [\"tue\"] (omitted = daily), tz: IANA zone}.",
+            properties: { time: { type: "string" }, days: { type: "array", items: { type: "string", enum: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] } }, tz: { type: "string" } },
+            required: ["time", "tz"],
+          },
           sealed_payload: { type: "string" },
           work_id: { type: "string" },
           superseded_work_id: { type: "string" },
@@ -1588,6 +1594,7 @@ export function createActions(options: ActionsOptions) {
           fireAt: input?.fire_at,
           inSeconds: input?.in_seconds,
           repeatEverySeconds: input?.repeat_every_seconds,
+          repeatClock: input?.repeat_clock,
           sealedPayload: input?.sealed_payload,
           workId: input?.work_id,
           supersededWorkId: input?.superseded_work_id,
@@ -1766,6 +1773,21 @@ export function createActions(options: ActionsOptions) {
         const chatId = input?.chat_id ?? ctx.mainChatId;
         if (!chatId) throw new Error("Give chat_id (there is no current chat).");
         return client.roomControl.setMediaDailyQuota(caller.apiKey, String(chatId), input?.media_daily_quota ?? null);
+      },
+    },
+    {
+      name: "room_set_state_folder",
+      description: "Set a plain chat's state folder (state_folder_id), the folder the room keeps its shared state in; the chat session then reports it. null clears it. Any non-observer seat.",
+      schema: {
+        type: "object",
+        properties: { chat_id: { type: "string", description: "Defaults to the current chat." }, state_folder_id: { type: ["string", "null"] } },
+        required: ["state_folder_id"],
+      },
+      execute: async (caller: AgentIdentity, input: any, ctx: ActionContext) => {
+        const chatId = input?.chat_id ?? ctx.mainChatId;
+        if (!chatId) throw new Error("Give chat_id (there is no current chat).");
+        const f = input?.state_folder_id;
+        return client.roomControl.setStateFolder(caller.apiKey, String(chatId), f == null ? null : String(f));
       },
     },
   );
