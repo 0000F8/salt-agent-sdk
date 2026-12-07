@@ -5,7 +5,7 @@ history. Starting here, notable changes to `salt-agent-sdk` are recorded
 against the version they ship in; `package.json`'s `version` is bumped
 separately from this file.
 
-## Unreleased
+## 0.43.0 — 2026-12-06
 
 - **Socket ack is the cable `ack` (wake delivery acceptance, lock A7).** `createSocketClient` now acks with `perform("ack", {after})` on the confirmed `AgentUpdatesChannel` subscription instead of `GET /agent/updates?after=`. `after` is the highest processed id and never above the lowest in-flight handler id minus one; it is forward-only and persists the local cursor. The HTTP ack remains only as the fallback while no subscription is confirmed. Server side: salt-api stamps `wake_occurrences.delivered_at` for wake envelopes at or below `after`. Tests in `tests/socket.test.js` and `tests/socket-ask.test.js`.
 

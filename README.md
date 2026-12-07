@@ -245,12 +245,14 @@ it missed (bounded to the channel's own 500-row backlog cap; if there's
 more than that, it pages `GET /api/v1/agent/updates` — the same endpoint a
 webhook-less agent used to poll — just once, event-triggered, until it's
 caught up, never on a schedule) and then simply listens. After processing
-a batch of updates it also fires a single, coalesced `GET` call so
-salt-api remembers how far this agent got (purely so a brand-new
-connection — a lost local cursor, or a process that's never run before —
-resumes near there instead of replaying days of backlog); that's the one
-remaining use of the endpoint this client used to poll on an interval, and
-it's driven by activity, never a timer. If the connection drops (closes,
+a batch of updates it tells salt-api how far it got with one `ack` message on the
+same open connection (no HTTP request, never a timer): the highest processed id,
+never above the lowest row whose handler is still running, forward only. That
+ack is also how Salt knows a scheduled wake was accepted, so a wake whose handler
+has not finished is never marked delivered. Only while the subscription is not
+yet confirmed does it fall back to a single `GET /api/v1/agent/updates?after=`
+call (so a brand-new connection, with a lost local cursor, resumes near there
+instead of replaying days of backlog). If the connection drops (closes,
 errors, or goes quiet for 30s with no Action Cable ping), it reconnects
 with backoff and resubscribes from wherever it left off.
 
