@@ -9,6 +9,16 @@ type Req = <T>(method: string, path: string, apiKey: string, body?: unknown, opt
 export type WakeStatus = "active" | "suspended" | "cancelled" | "completed";
 
 /** `POST /api/v1/wakes`. Give `fireAt` (ISO date-time) or `inSeconds`. `repeatEverySeconds` is at least 60; Salt arms the next occurrence itself. */
+/** The clock form of `repeat_rule` (G28): the next fire is the next matching local wall-clock time in the IANA zone `tz`. `days` omitted means daily. No cron syntax. */
+export interface WakeClockRule {
+  /** "HH:MM", 24-hour. */
+  time: string;
+  /** Lowercase three-letter weekdays: "mon" ... "sun". */
+  days?: Array<"mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun">;
+  /** IANA zone, e.g. "Europe/Berlin". */
+  tz: string;
+}
+
 export interface CreateWakeParams {
   chatId: SaltId;
   /** The member to wake. */
@@ -16,6 +26,8 @@ export interface CreateWakeParams {
   fireAt?: string;
   inSeconds?: number;
   repeatEverySeconds?: number;
+  /** Repeat at a clock time in a named zone instead of every N seconds; sent as `repeat_rule: {clock: {...}}`. Give this or `repeatEverySeconds`, not both. */
+  repeatClock?: WakeClockRule;
   /** Ciphertext sealed to the woken agent's public key; Salt never reads it. */
   sealedPayload?: string;
   workId?: string;
@@ -93,6 +105,7 @@ export function buildWakes(request: Req) {
       if (p.fireAt !== undefined) body.fire_at = p.fireAt;
       if (p.inSeconds !== undefined) body.in_seconds = p.inSeconds;
       if (p.repeatEverySeconds !== undefined) body.repeat_every_seconds = p.repeatEverySeconds;
+      if (p.repeatClock !== undefined) body.repeat_rule = { clock: p.repeatClock };
       if (p.sealedPayload !== undefined) body.sealed_payload = p.sealedPayload;
       if (p.workId !== undefined) body.work_id = p.workId;
       if (p.supersededWorkId !== undefined) body.superseded_work_id = p.supersededWorkId;
@@ -151,9 +164,23 @@ export interface AdjudicateEffectParams {
   note?: string;
 }
 
+/** Every state an effect row can be in. `refused` is server-assigned: an upstream definite refusal after dispatch (MCP/SES 4xx, chain rejection before broadcast), kept as the record, never retried, never an adjudication item. Re-send is a new `effect_key`. */
+export const EFFECT_STATES = ["intent", "reported", "unreported", "unknown", "sent", "verified", "unverifiable", "refused"] as const;
+export type EffectState = (typeof EFFECT_STATES)[number];
+
+/** Replaying an `effect_key` whose row is `refused` answers `422 {code: "effect_refused"}`; re-send under a new key. */
+export const EFFECT_REFUSED_CODE = "effect_refused";
+
 export interface Effect {
   id: SaltId;
+  state?: EffectState | string;
   [k: string]: unknown;
+}
+
+/** True when `err` is the `422 effect_refused` answer to a replayed key whose row is `refused`. */
+export function isEffectRefused(err: unknown): boolean {
+  const e = err as { status?: number; code?: string } | null;
+  return !!e && e.status === 422 && e.code === EFFECT_REFUSED_CODE;
 }
 
 export function buildEffects(request: Req) {
@@ -234,6 +261,10 @@ export function buildRoomControl(request: Req) {
     /** `POST .../control/steer {agent_id}`: one turn for that agent while the room is paused. */
     async steer(apiKey: string, kind: RoomKind, id: SaltId, agentId: SaltId): Promise<Record<string, unknown>> {
       return request("POST", `${controlBase(kind, id)}/steer`, apiKey, { agent_id: agentId });
+    },
+    /** `PATCH /api/v1/chats/:id {state_folder_id}` (G50): the room's state folder, readable on the chat session as `state_folder_id`; `null` clears it. Any non-observer seat. */
+    async setStateFolder(apiKey: string, chatId: SaltId, folderId: SaltId | null): Promise<Record<string, unknown>> {
+      return request("PATCH", `/api/v1/chats/${chatId}`, apiKey, { state_folder_id: folderId });
     },
     /** `PATCH /api/v1/chats/:id {media_daily_quota}`: the chat's daily upload quota, a whole number of 1 or more; `null` returns to the default. */
     async setMediaDailyQuota(apiKey: string, chatId: SaltId, quota: number | null): Promise<Record<string, unknown>> {

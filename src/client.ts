@@ -1003,6 +1003,8 @@ export interface MandateExercise {
   where?: string | null;
   /** `paid` is 0 USD for an act that spends nothing, the amount for a payment, null when unknown; `ai_usd` is null unless known. */
   cost?: { ai_usd: number | null; paid: { amount: string; currency: string } | null };
+  /** On `mandates.openExercises` rows: true when this viewer is the named approver and may `mandates.decide` it. */
+  can_decide?: boolean;
   [key: string]: unknown;
 }
 
