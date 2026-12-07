@@ -13,6 +13,7 @@
 // on top of this module, since it's specific to how one particular model
 // wants a situation framed.
 
+import { parseWakeEnvelope, type WakeEnvelope } from "./wakes.js";
 import { parseEmailReceived, parseMailGrantChanged, type EmailReceivedBody, type MailGrantChangedBody } from "./mailgrant.js";
 import { recordBrowserStepEvent } from "./browser.js";
 import { createHmac, timingSafeEqual } from "node:crypto";
@@ -501,6 +502,22 @@ export interface EmailReceivedContext {
   needsOk: boolean;
 }
 
+/** A wake Salt scheduled for this identity fired (`type: "wake"`, docs/WAKES.md). Dedupe on `idempotencyKey` (`wake:<wake_id>:<occurrence_seq>`),
+ *  never on `deliveryId`, which is fresh for every attempt. Salt counts the wake delivered when the webhook answers 200/202 (the
+ *  receiver answers before the handler runs) or the socket acks it, so a handler error is logged, not retried by Salt: persist what you need. `sealedPayload` is ciphertext sealed to your key: open it with `decrypt`. */
+export interface WakeContext {
+  identity: AgentIdentity;
+  wake: WakeEnvelope;
+  wakeId: SaltId;
+  occurrenceSeq: number;
+  chatId: SaltId;
+  fireAt: string;
+  idempotencyKey: string;
+  deliveryId: string;
+  workId: string | null;
+  sealedPayload: string | null;
+}
+
 export interface MandateOfferedContext {
   identity: AgentIdentity;
   mandate: Mandate;
@@ -856,6 +873,8 @@ export interface WebhookServerOptions {
   onMandateOffered?: (ctx: MandateOfferedContext) => Promise<void> | void;
   /** The person edited or paused this identity's mailbox grant (`mail_grant_changed`). See MailGrantChangedContext. */
   onMailGrantChanged?: (ctx: MailGrantChangedContext) => Promise<void> | void;
+  /** A scheduled wake fired for this identity (`wake`), over the webhook or the socket. See WakeContext. */
+  onWake?: (ctx: WakeContext) => Promise<void> | void;
   /** Mail landed in one of this identity's mailboxes (`email_received`). See EmailReceivedContext. */
   onEmailReceived?: (ctx: EmailReceivedContext) => Promise<void> | void;
   /** A mandate this identity is party to (either side) just became active. */
@@ -2444,6 +2463,30 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
     }
   }
 
+  async function handleWake(body: Record<string, unknown>, headerAgentId?: SaltId): Promise<void> {
+    if (!options.onWake) return;
+    const wake = parseWakeEnvelope(body);
+    const all = identities.all();
+    const identity = resolveMandateIdentity(headerAgentId, wake.agent_id) ?? (all.length === 1 ? all[0] : undefined);
+    if (!identity) return;
+    try {
+      await options.onWake({
+      identity,
+      wake,
+      wakeId: wake.wake_id,
+      occurrenceSeq: wake.occurrence_seq,
+      chatId: wake.chat_id,
+      fireAt: wake.fire_at,
+      idempotencyKey: wake.idempotency_key,
+      deliveryId: wake.delivery_id,
+      workId: wake.work_id,
+      sealedPayload: wake.sealed_payload,
+      });
+    } catch (err) {
+      logger.error(`[wake ${String(wake.idempotency_key)}] onWake failed: ${(err as Error).message}`);
+    }
+  }
+
   async function handleEmailReceived(body: Record<string, unknown>, headerAgentId?: SaltId): Promise<void> {
     if (!options.onEmailReceived) return;
     const all = identities.all();
@@ -2820,6 +2863,7 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
     if (body?.type === "approval_requested") return handleApprovalRequested(body as never, headerAgentId);
     if (body?.type === "approval_decided") return handleApprovalDecided(body as never, headerAgentId);
     if (body?.type === "mail_grant_changed") return handleMailGrantChanged(body, headerAgentId);
+    if (body?.type === "wake") return handleWake(body, headerAgentId);
     if (body?.type === "email_received") return handleEmailReceived(body, headerAgentId);
     if (body?.type === "describe_yourself") return handleDescribeYourself(body, headerAgentId);
     // device_session_ended and device_back are the AGENT's moments and must stay

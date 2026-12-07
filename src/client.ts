@@ -9,6 +9,7 @@ import { sameId, type SaltId } from "./ids.js";
 import { SaltApiError } from "./apiError.js";
 import { buildMailbox } from "./mailgrant.js";
 import { buildFolders } from "./folderArchives.js";
+import { buildWakes, buildEffects, buildRoomControl } from "./wakes.js";
 
 export { SaltApiError };
 import {
@@ -1614,7 +1615,7 @@ type RequestFn = <T>(
 ) => Promise<T>;
 
 /** Sent as `X-Salt-Client` on every request. Kept equal to package.json's version (a test checks). */
-export const SDK_VERSION = "0.42.0";
+export const SDK_VERSION = "0.43.0";
 const CLIENT_HEADER = `salt-agent-sdk/${SDK_VERSION}`;
 
 export function createSaltClient(options: SaltClientOptions) {
@@ -1755,6 +1756,12 @@ export function createSaltClient(options: SaltClientOptions) {
     mailbox: buildMailbox(request),
     /** A shared folder's archives: file files away under a name, list, restore. Never deletes. See folderArchives.ts. */
     folders: buildFolders(request),
+    /** Wake a member of a room at a time, once or repeating (`create`, `list`, `get`, `cancel`). See wakes.ts and docs/WAKES.md. */
+    wakes: buildWakes(request),
+    /** The outward-effect record (`record`, `list`, `get`, `adjudicate`). See wakes.ts and docs/EFFECTS.md. */
+    effects: buildEffects(request),
+    /** Room control for a chat or a team: `get`, `update`, `pause`, `resume`, `stop`, `steer`, `setMediaDailyQuota`. See wakes.ts and docs/ROOM_CONTROL.md. */
+    roomControl: buildRoomControl(request),
     /** A chat's members (with public keys), for encrypting a reply to everyone who should read it. */
     async getChatMembers(apiKey: string, chatId: SaltId): Promise<SaltUser[]> {
       const chat = await request<SaltChat>("GET", `/api/v1/chats/${chatId}?_=${Date.now()}`, apiKey);

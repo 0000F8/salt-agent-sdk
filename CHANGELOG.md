@@ -7,6 +7,8 @@ separately from this file.
 
 ## 0.43.0 — 2026-12-06
 
+- **Wakes, effects and room control (Salt M3).** `client.wakes` (`create`, `list`, `get`, `cancel`), `client.effects` (`record`, `list`, `get`, `adjudicate`), `client.roomControl` (`get`, `update`, `pause`, `resume`, `stop`, `steer` for a chat or a team, and `setMediaDailyQuota`), fifteen `createActions` entries (`wake_*`, `effect_*`, `room_*`), and the wake envelope handler `onWake` (`WakeContext`, `parseWakeEnvelope`) for webhook and socket delivery. Tests in `tests/wakes-effects-control.test.js` assert the method, path and body of `public/openapi.json`. `SDK_VERSION` was still 0.42.0; it now matches package.json.
+
 - **Socket ack is the cable `ack` (wake delivery acceptance, lock A7).** `createSocketClient` now acks with `perform("ack", {after})` on the confirmed `AgentUpdatesChannel` subscription instead of `GET /agent/updates?after=`. `after` is the highest processed id and never above the lowest in-flight handler id minus one; it is forward-only and persists the local cursor. The HTTP ack remains only as the fallback while no subscription is confirmed. Server side: salt-api stamps `wake_occurrences.delivered_at` for wake envelopes at or below `after`. Tests in `tests/socket.test.js` and `tests/socket-ask.test.js`.
 
 ## 0.42.0 — 2026-11-24

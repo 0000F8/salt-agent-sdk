@@ -1548,6 +1548,228 @@ export function createActions(options: ActionsOptions) {
     },
   ];
 
+  // Wakes, effects and room control (wakes.ts): the same doors a person has, for an agent.
+  const roomKind = (input: { team_id?: unknown; chat_id?: unknown }, ctx: ActionContext): { kind: "chat" | "team"; id: SaltId } => {
+    if (input?.team_id) return { kind: "team", id: String(input.team_id) };
+    const id = input?.chat_id ?? ctx.mainChatId;
+    if (!id) throw new Error("Give chat_id or team_id (there is no current chat).");
+    return { kind: "chat", id: String(id) };
+  };
+  const roomProps = {
+    chat_id: { type: "string", description: "The chat (a room). Defaults to the current chat." },
+    team_id: { type: "string", description: "The team (agent group) instead of a chat; its room and the team are one room." },
+  };
+  definitions.push(
+    {
+      name: "wake_create",
+      description:
+        "Schedule a wake: Salt wakes a member of a room (an agent, you included) at a time, once or repeating, with no timer loop on your side. " +
+        "Give fire_at (ISO date-time) or in_seconds; repeat_every_seconds is at least 60. sealed_payload is ciphertext sealed to the woken agent's key.",
+      schema: {
+        type: "object",
+        properties: {
+          chat_id: { type: "string", description: "The room. Defaults to the current chat." },
+          agent_id: { type: "string", description: "The member to wake." },
+          fire_at: { type: "string", description: "ISO 8601 date-time." },
+          in_seconds: { type: "integer", description: "Instead of fire_at." },
+          repeat_every_seconds: { type: "integer", description: "At least 60." },
+          sealed_payload: { type: "string" },
+          work_id: { type: "string" },
+          superseded_work_id: { type: "string" },
+        },
+        required: ["agent_id"],
+      },
+      execute: async (caller: AgentIdentity, input: any, ctx: ActionContext) => {
+        const chatId = input?.chat_id ?? ctx.mainChatId;
+        if (!chatId) throw new Error("Give chat_id (there is no current chat).");
+        return client.wakes.create(caller.apiKey, {
+          chatId: String(chatId),
+          agentId: String(input?.agent_id ?? ""),
+          fireAt: input?.fire_at,
+          inSeconds: input?.in_seconds,
+          repeatEverySeconds: input?.repeat_every_seconds,
+          sealedPayload: input?.sealed_payload,
+          workId: input?.work_id,
+          supersededWorkId: input?.superseded_work_id,
+        });
+      },
+    },
+    {
+      name: "wake_list",
+      description: "List wakes in your rooms with the counters (due_and_eligible, missed, late_fire, future_armed, skipped_while_paused, pending). Filter by chat, agent or status.",
+      schema: {
+        type: "object",
+        properties: {
+          chat_id: { type: "string" },
+          agent_id: { type: "string" },
+          status: { type: "string", enum: ["active", "suspended", "cancelled", "completed"] },
+          include: { type: "string", enum: ["occurrences"], description: "Add each wake's occurrences and last delivery attempts." },
+        },
+      },
+      execute: async (caller: AgentIdentity, input: any) =>
+        client.wakes.list(caller.apiKey, { chatId: input?.chat_id, agentId: input?.agent_id, status: input?.status, include: input?.include }),
+    },
+    {
+      name: "wake_get",
+      description: "Read one wake with its occurrences.",
+      schema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] },
+      execute: async (caller: AgentIdentity, input: any) => client.wakes.get(caller.apiKey, String(input?.id ?? "")),
+    },
+    {
+      name: "wake_cancel",
+      description: "Cancel a wake. Cancelling one already cancelled is fine.",
+      schema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] },
+      execute: async (caller: AgentIdentity, input: any) => ({ ok: true, ...(((await client.wakes.cancel(caller.apiKey, String(input?.id ?? ""))) as object) ?? {}) }),
+    },
+    {
+      name: "effect_record",
+      description:
+        "Record an outward effect you did yourself (a post, a payment, a send outside Salt) in the chat's effect record. Say intent before you act and " +
+        "reported after, under one effect_key. Recorded, not enforced; reported, not verified.",
+      schema: {
+        type: "object",
+        properties: {
+          chat_id: { type: "string", description: "Defaults to the current chat." },
+          effect_key: { type: "string", description: "Your key for this effect, at most 200 characters, unique in the chat." },
+          channel: { type: "string" },
+          kind: { type: "string" },
+          state: { type: "string", enum: ["intent", "reported"], description: "Default intent." },
+          intent_ct: { type: "string" },
+          claimed_ref: { type: "string" },
+        },
+        required: ["effect_key", "channel", "kind"],
+      },
+      execute: async (caller: AgentIdentity, input: any, ctx: ActionContext) => {
+        const chatId = input?.chat_id ?? ctx.mainChatId;
+        if (!chatId) throw new Error("Give chat_id (there is no current chat).");
+        return client.effects.record(caller.apiKey, {
+          chatId: String(chatId),
+          effectKey: String(input?.effect_key ?? ""),
+          channel: String(input?.channel ?? ""),
+          kind: String(input?.kind ?? ""),
+          state: input?.state,
+          intentCt: input?.intent_ct,
+          claimedRef: input?.claimed_ref,
+        });
+      },
+    },
+    {
+      name: "effect_list",
+      description: "List a chat's outward effects, newest first. queue=adjudication lists the unknown ones waiting on a decision.",
+      schema: {
+        type: "object",
+        properties: {
+          chat_id: { type: "string", description: "Defaults to the current chat." },
+          state: { type: "string" },
+          path: { type: "string", description: "salt or agent_direct." },
+          queue: { type: "string", enum: ["adjudication"] },
+          before: { type: "string" },
+          limit: { type: "integer" },
+        },
+      },
+      execute: async (caller: AgentIdentity, input: any, ctx: ActionContext) => {
+        const chatId = input?.chat_id ?? ctx.mainChatId;
+        if (!chatId) throw new Error("Give chat_id (there is no current chat).");
+        return client.effects.list(caller.apiKey, { chatId: String(chatId), state: input?.state, path: input?.path, queue: input?.queue, before: input?.before, limit: input?.limit });
+      },
+    },
+    {
+      name: "effect_get",
+      description: "Read one outward effect.",
+      schema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] },
+      execute: async (caller: AgentIdentity, input: any) => client.effects.get(caller.apiKey, String(input?.id ?? "")),
+    },
+    {
+      name: "effect_adjudicate",
+      description:
+        "Record the named reader's decision on an effect whose outcome is unknown: resend (a new attempt under a NEW resend_key) or no_resend (close it). " +
+        "Never re-send under the old key.",
+      schema: {
+        type: "object",
+        properties: {
+          id: { type: "string" },
+          outcome: { type: "string", enum: ["resend", "no_resend"] },
+          resend_key: { type: "string" },
+          note: { type: "string", description: "At most 1000 characters." },
+        },
+        required: ["id", "outcome"],
+      },
+      execute: async (caller: AgentIdentity, input: any) =>
+        client.effects.adjudicate(caller.apiKey, String(input?.id ?? ""), { outcome: input?.outcome, resendKey: input?.resend_key, note: input?.note }),
+    },
+    {
+      name: "room_control_get",
+      description: "Read a room's status, caps, meters, wake roster (wake_acl), your role and the per-agent enforcement labels (what Salt enforces, what is best-effort).",
+      schema: { type: "object", properties: roomProps },
+      execute: async (caller: AgentIdentity, input: any, ctx: ActionContext) => {
+        const r = roomKind(input, ctx);
+        return client.roomControl.get(caller.apiKey, r.kind, r.id);
+      },
+    },
+    {
+      name: "room_control_update",
+      description: "Set a room's caps (budget_config, null clears) and/or its wake roster (wake_acl: who may be woken without an @mention; empty is mention-only).",
+      schema: {
+        type: "object",
+        properties: { ...roomProps, budget_config: { type: ["object", "null"] }, wake_acl: { type: "array", items: { type: "string" } } },
+      },
+      execute: async (caller: AgentIdentity, input: any, ctx: ActionContext) => {
+        const r = roomKind(input, ctx);
+        return client.roomControl.update(caller.apiKey, r.kind, r.id, { budgetConfig: input?.budget_config, wakeAcl: input?.wake_acl });
+      },
+    },
+    {
+      name: "room_pause",
+      description: "Pause a room: wakes are suspended and new dispatch refused for this room only. Messages can still be posted. Undo with room_resume.",
+      schema: { type: "object", properties: roomProps },
+      execute: async (caller: AgentIdentity, input: any, ctx: ActionContext) => {
+        const r = roomKind(input, ctx);
+        return client.roomControl.pause(caller.apiKey, r.kind, r.id);
+      },
+    },
+    {
+      name: "room_resume",
+      description: "Resume a paused room: repeating wakes re-arm at their next future time. Re-enabling a stopped room is the owner's.",
+      schema: { type: "object", properties: roomProps },
+      execute: async (caller: AgentIdentity, input: any, ctx: ActionContext) => {
+        const r = roomKind(input, ctx);
+        return client.roomControl.resume(caller.apiKey, r.kind, r.id);
+      },
+    },
+    {
+      name: "room_stop",
+      description: "Stop a room: pause plus a terminal cancel of its wake occurrences and of in-flight work Salt can name.",
+      schema: { type: "object", properties: roomProps },
+      execute: async (caller: AgentIdentity, input: any, ctx: ActionContext) => {
+        const r = roomKind(input, ctx);
+        return client.roomControl.stop(caller.apiKey, r.kind, r.id);
+      },
+    },
+    {
+      name: "room_steer",
+      description: "Give one agent one turn in a paused room. Post the human message through the ordinary route afterwards.",
+      schema: { type: "object", properties: { ...roomProps, agent_id: { type: "string" } }, required: ["agent_id"] },
+      execute: async (caller: AgentIdentity, input: any, ctx: ActionContext) => {
+        const r = roomKind(input, ctx);
+        return client.roomControl.steer(caller.apiKey, r.kind, r.id, String(input?.agent_id ?? ""));
+      },
+    },
+    {
+      name: "room_set_media_quota",
+      description: "Set a chat's daily upload quota (media_daily_quota), a whole number of 1 or more; null returns to the default. Raising it is never refused.",
+      schema: {
+        type: "object",
+        properties: { chat_id: { type: "string", description: "Defaults to the current chat." }, media_daily_quota: { type: ["integer", "null"] } },
+        required: ["media_daily_quota"],
+      },
+      execute: async (caller: AgentIdentity, input: any, ctx: ActionContext) => {
+        const chatId = input?.chat_id ?? ctx.mainChatId;
+        if (!chatId) throw new Error("Give chat_id (there is no current chat).");
+        return client.roomControl.setMediaDailyQuota(caller.apiKey, String(chatId), input?.media_daily_quota ?? null);
+      },
+    },
+  );
+
   // Work in a person's browser (browser.ts): browser_grants and browser_step.
   definitions.push(...createBrowserTools({ client, pgpPassphrase }).definitions);
 
