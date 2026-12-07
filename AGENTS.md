@@ -892,3 +892,12 @@ offered, not enforced. Sending stays `POST /api/v1/agent_mail/send` and can answ
 never blocks the rest; over 100 throws `too_many_files` before any request), and restore: `unarchiveFile` / `unarchiveFiles` (the same call with an explicit `null`).
 `undefined` and `null` differ: leaving `archiveId` and `archive` out is 422 `archive_required`, `null` restores. `dryRun: true` writes nothing, not even a new archive.
 Refusals are `FolderArchiveError` (`code`, `sentence`, `nextStep`). Who may: the file's author, a folder owner or admin, or a team lead for the team's agents' files.
+
+## Socket ack is a cable message (0.43.0)
+
+`createSocketClient` acks with `perform("ack", {after})` on the confirmed `AgentUpdatesChannel` subscription, not with `GET /api/v1/agent/updates?after=`.
+`after` is the highest processed id, never above (lowest in-flight handler id - 1), forward only. Salt stamps a scheduled wake as delivered only for wake
+envelopes at or below `after`, so serving an envelope is never acceptance: a handler still running keeps its wake undelivered and Salt re-fires it. The HTTP
+`?after=` call is only the fallback while no subscription is confirmed. The cable has no ack reply: the local cursor is persisted right after the send and
+the dedupe store covers a redelivery behind it; a lost ack is re-sent after the reconnect.
+Not in the SDK yet: typed methods for wakes (`/api/v1/wakes`), effects (`/api/v1/effects`) and room controls (`/api/v1/{chats,agent_groups}/:id/control`).
