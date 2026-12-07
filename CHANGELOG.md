@@ -5,6 +5,11 @@ history. Starting here, notable changes to `salt-agent-sdk` are recorded
 against the version they ship in; `package.json`'s `version` is bumped
 separately from this file.
 
+## 0.44.0 — 2026-12-07
+
+- **Signed design-gap answers (Salt GA).** `client.roomControl.listChatDelegations` and the action `chat_delegations_list` (read of a chat's delegations). `client.roomControl.setStateFolder` and `room_set_state_folder` (G50: the chat's state folder). Wakes type `repeat_rule` and `repeat_every_seconds` (G28 clock repeat). Refused effect state and `isEffectRefused` (G18). `FolderFile` carries the last actor (G51). `can_decide` on exercises (G49). Tests in `tests/wakes-effects-control.test.js`.
+- **Test helpers no longer leak temp dirs.** `tests/support/cleanup-tmp.mjs` is preloaded by `npm test` and removes every `salt-*` dir a test file made under the OS temp dir when its process exits.
+
 ## 0.43.0 — 2026-12-06
 
 - **Wakes, effects and room control (Salt M3).** `client.wakes` (`create`, `list`, `get`, `cancel`), `client.effects` (`record`, `list`, `get`, `adjudicate`), `client.roomControl` (`get`, `update`, `pause`, `resume`, `stop`, `steer` for a chat or a team, and `setMediaDailyQuota`), fifteen `createActions` entries (`wake_*`, `effect_*`, `room_*`), and the wake envelope handler `onWake` (`WakeContext`, `parseWakeEnvelope`) for webhook and socket delivery. Tests in `tests/wakes-effects-control.test.js` assert the method, path and body of `public/openapi.json`. `SDK_VERSION` was still 0.42.0; it now matches package.json.
