@@ -90,6 +90,7 @@ function jsonResponse(body, opts = {}) {
 function startCableServer({ onSubscribe, onConnection } = {}) {
   const wss = new WebSocketServer({ port: 0, path: "/cable" });
   const connections = [];
+  const performs = []; // every perform("ack", {after}) the client sent
   wss.on("connection", (ws) => {
     const index = connections.length;
     connections.push(ws);
@@ -105,11 +106,13 @@ function startCableServer({ onSubscribe, onConnection } = {}) {
       if (msg.command === "subscribe" && onSubscribe) {
         onSubscribe(ws, JSON.parse(msg.identifier), index);
       }
+      if (msg.command === "message") performs.push({ ...JSON.parse(msg.data), identifier: msg.identifier });
     });
   });
   return {
     wss,
     connections,
+    performs,
     port: () => wss.address().port,
     // wss.close() only stops accepting NEW connections and waits for
     // existing ones to close on their own -- it does not terminate them.
@@ -223,33 +226,33 @@ test("replays the backlog in order, dispatches a live envelope once caught up, a
   assert.strictEqual(fetchCalls.length, 0, "no HTTP request yet -- nothing has been acked or backfilled");
 
   sendFrame(serverSocket, capturedIdentifier, { type: "replay_done", cursor: 102 });
-  await waitFor(() => fetchCalls.length >= 1);
-  assert.strictEqual(fetchCalls.length, 1, "exactly one ack request after the replay batch");
-  assert.match(fetchCalls[0], /after=102/);
-  assert.match(fetchCalls[0], /limit=1/);
-  assert.match(fetchCalls[0], /timeout=0/);
+  await waitFor(() => cable.performs.length >= 1);
+  assert.strictEqual(cable.performs.length, 1, "exactly one cable ack after the replay batch");
+  assert.deepStrictEqual([cable.performs[0].action, cable.performs[0].after], ["ack", 102]);
+  assert.deepStrictEqual(JSON.parse(cable.performs[0].identifier), capturedIdentifier, "sent on the confirmed AgentUpdatesChannel subscription");
+  assert.strictEqual(fetchCalls.length, 0, "the ack leaves over the cable, not as an HTTP request");
   await waitFor(() => cursorStore.puts.length >= 1);
-  // replay_done persists 102 directly, and the ack it triggers echoes the
-  // same value back from its own response -- both are legitimate
-  // poll-shaped persistence points (never a live frame's own id).
+  // replay_done persists 102 directly and the cable ack persists the same
+  // processed id (never a live frame's own id before it is acked).
   assert.ok(cursorStore.puts.every((c) => c === 102), `every persisted cursor should be 102, saw ${JSON.stringify(cursorStore.puts)}`);
 
-  const ackCountAfterReplay = fetchCalls.length;
+  const ackCountAfterReplay = cable.performs.length;
   sendFrame(serverSocket, capturedIdentifier, row3);
   await waitFor(() => received.length >= 3);
   assert.deepStrictEqual(received, ["hi 1", "hi 2", "hi 3 (live)"]);
-  await waitFor(() => fetchCalls.length > ackCountAfterReplay);
-  assert.strictEqual(fetchCalls.length, ackCountAfterReplay + 1, "exactly one MORE ack request for the live frame");
-  assert.match(fetchCalls[fetchCalls.length - 1], /after=103/);
+  await waitFor(() => cable.performs.length > ackCountAfterReplay);
+  assert.strictEqual(cable.performs.length, ackCountAfterReplay + 1, "exactly one MORE cable ack for the live frame");
+  assert.strictEqual(cable.performs[cable.performs.length - 1].after, 103);
 
   // Idle: nothing pending, no timer anywhere in this file -- 3s of silence
   // must produce zero further HTTP calls.
-  const countBeforeIdle = fetchCalls.length;
+  const countBeforeIdle = cable.performs.length;
   await new Promise((r) => setTimeout(r, 3000));
-  assert.strictEqual(fetchCalls.length, countBeforeIdle, "no HTTP request must be made while idle");
+  assert.strictEqual(cable.performs.length, countBeforeIdle, "no cable ack while idle");
+  assert.strictEqual(fetchCalls.length, 0, "no HTTP request must be made while idle");
 });
 
-test("a burst of live frames coalesces into at most one extra ack after the in-flight one resolves", async (t) => {
+test("a burst of live frames sends forward-only cable acks, ending at the highest processed id", async (t) => {
   const agentKeys = await sdk.generateKeypair("agent-pass-coalesce");
   const AGENT_ID = "ws-coalesce";
   const store = sdk.createIdentityStore(tempStore());
@@ -315,7 +318,7 @@ test("a burst of live frames coalesces into at most one extra ack after the in-f
   // replay_done here carries an empty backlog (nothing processed yet), so
   // it must NOT fire an ack on its own -- there is nothing new to report.
   await new Promise((r) => setTimeout(r, 100));
-  assert.strictEqual(ackUrls.length, 0, "an empty replay must not trigger an ack -- nothing was processed");
+  assert.strictEqual(cable.performs.length, 0, "an empty replay must not trigger an ack -- nothing was processed");
 
   // Fire all 5 live frames back to back. The first one processed triggers
   // an ack (which the mock holds "in flight" for 60ms); the other four
@@ -325,14 +328,14 @@ test("a burst of live frames coalesces into at most one extra ack after the in-f
   await waitFor(() => received.length >= 5);
 
   // Let every in-flight/queued ack settle.
-  await waitFor(() => ackInFlightCount === 0 && ackUrls.length >= 1, 2000);
+  await waitFor(() => cable.performs.some((p) => p.after === 205), 2000);
   await new Promise((r) => setTimeout(r, 150)); // give any (incorrect) extra ack a chance to show up
 
-  assert.strictEqual(maxConcurrentAcks, 1, "never more than one ack in flight at a time");
-  // One ack for the first live frame, plus at most one coalesced
-  // follow-up for the rest of the burst that arrived while it was out.
-  assert.ok(ackUrls.length <= 2, `expected a small, coalesced number of ack calls, saw ${ackUrls.length}`);
-  assert.match(ackUrls[ackUrls.length - 1], /after=205/, "the last ack reflects the highest id processed");
+  const afters = cable.performs.map((p) => p.after);
+  assert.deepStrictEqual([...afters].sort((x, y) => x - y), afters, "acks only ever move forward");
+  assert.strictEqual(new Set(afters).size, afters.length, "never the same cursor twice");
+  assert.strictEqual(afters[afters.length - 1], 205, "the last ack reflects the highest id processed");
+  assert.strictEqual(ackUrls.length, 0, "no HTTP ack request");
 });
 
 // --- Plaintext (open-room) envelopes ------------------------------------------
@@ -520,8 +523,9 @@ test("replay_done.more pages the backfill endpoint until it returns empty, dispa
   assert.deepStrictEqual(received, ["backfill A", "backfill B"]);
   assert.ok(backfillCalls.some((u) => /after=500(&|$)/.test(u)), "paged starting from the replay_done cursor");
   assert.ok(backfillCalls.some((u) => /after=502(&|$)/.test(u)), "kept paging until an empty page");
-  await waitFor(() => ackCalls.length >= 1);
-  assert.match(ackCalls[0], /after=502/, "the ack after backfill reflects the highest processed id");
+  await waitFor(() => cable.performs.length >= 1);
+  assert.strictEqual(cable.performs[0].after, 502, "the ack after backfill reflects the highest processed id");
+  assert.strictEqual(ackCalls.length, 0, "no HTTP ack request");
 });
 
 test("a live frame that arrives while backfill is in progress is buffered, then dispatched in order once backfill drains", async (t) => {
@@ -1251,4 +1255,53 @@ test("N2: passing BOTH cursorStore and dedupeStore explicitly opts out of the st
   t.after(() => socket.stop());
 
   assert.doesNotThrow(() => socket.start(), "the unwritable default HOME must never be touched when both stores are explicit");
+});
+
+// --- Cable ack vs HTTP fallback ---------------------------------------------
+
+test("with no confirmed subscription the ack falls back to the HTTP endpoint, and no cable ack is sent", async (t) => {
+  const agentKeys = await sdk.generateKeypair("agent-pass-fallback");
+  const AGENT_ID = "ws-fallback";
+  const store = sdk.createIdentityStore(tempStore());
+  store.register({ saltAppId: AGENT_ID, username: "helper", apiKey: "the-key", publicKey: agentKeys.publicKey, privateKey: agentKeys.privateKey });
+  const { client } = baseIdentitiesAndClient(AGENT_ID, "secret-agent");
+  const armored = await encryptForPublicKey("no confirm", agentKeys.publicKey);
+  const row = updateRow(801, AGENT_ID, "secret-agent", "message", {
+    chat: { id: "chat-fb" },
+    message: { chat_id: "chat-fb", message_id: "m-fb", message: armored, sender_message: armored, user: { id: "human-fb", username: "dan", account_type: "User" }, created_at: new Date().toISOString() },
+  });
+  const fetchCalls = [];
+  const fetchImpl = async (url) => {
+    fetchCalls.push(url);
+    return jsonResponse({ updates: [], cursor: Number(/after=(\d+)/.exec(url)?.[1] ?? 0) });
+  };
+  const cable = startCableServer({
+    onSubscribe(ws, identifier) {
+      // deliberately no confirm_subscription
+      sendFrame(ws, identifier, row);
+      sendFrame(ws, identifier, { type: "replay_done", cursor: 801 });
+    },
+  });
+  t.after(() => cable.close());
+  const received = [];
+  const socket = sdk.createSocketClient({
+    host: `http://127.0.0.1:${cable.port()}`,
+    apiKey: "the-key",
+    agentId: AGENT_ID,
+    client,
+    identities: store,
+    pgpPassphrase: "agent-pass-fallback",
+    logger: silent,
+    cursorStore: sdk.MemoryCursorStore(),
+    dedupeStore: sdk.MemoryDedupeStore(),
+    fetchImpl,
+    async onMessage(ctx) {
+      received.push(ctx.text);
+    },
+  });
+  t.after(() => socket.stop());
+  socket.start();
+  await waitFor(() => fetchCalls.length >= 1);
+  assert.match(fetchCalls[0], /after=801/);
+  assert.deepStrictEqual(cable.performs, []);
 });

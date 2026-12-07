@@ -52,16 +52,19 @@ async function waitFor(predicate, timeoutMs = 3000) {
 function startCable(onSubscribe) {
   const wss = new WebSocketServer({ port: 0, path: "/cable" });
   const connections = [];
+  const performs = []; // every perform("ack", {after}) the client sent
   wss.on("connection", (ws) => {
     connections.push(ws);
     ws.send(JSON.stringify({ type: "welcome" }));
     ws.on("message", (raw) => {
       const msg = JSON.parse(raw.toString());
       if (msg.command === "subscribe") onSubscribe(ws, JSON.parse(msg.identifier), connections.length - 1);
+      if (msg.command === "message") performs.push(JSON.parse(msg.data));
     });
   });
   return {
     connections,
+    performs,
     port: () => wss.address().port,
     close: () =>
       new Promise((resolve) => {
@@ -173,12 +176,16 @@ test("await ctx.ask inside a socket handler resolves on a typed reply while the 
   });
   s.socket.start();
   await waitFor(() => s.posted.length === 1);
+  // The parked handler's row (1) is in flight: nothing at or past it may be acked.
+  await new Promise((r) => setTimeout(r, 150));
+  assert.deepStrictEqual(s.cable.performs, [], "no ack while the only processed row's handler is still running");
   send(ws, id, plainMessageRow(2, "chat-b", "Porto"));
   await waitFor(() => answers.length === 1);
   assert.deepStrictEqual([answers[0].answer, answers[0].via], ["Porto", "message"]);
   // The answer was consumed as the answer: it never reached onMessage as a fresh prompt,
   // and once the handler returns the ack covers both rows.
-  await waitFor(() => s.acks.some((u) => /after=2/.test(u)));
+  await waitFor(() => s.cable.performs.some((p) => p.action === "ack" && p.after === 2));
+  assert.strictEqual(s.acks.length, 0, "the ack went over the cable, not over HTTP");
 });
 
 test("Action Cable pings keep being processed while a handler is parked in ctx.ask (no dead-connection reconnect, no replayed chat_opened)", async (t) => {

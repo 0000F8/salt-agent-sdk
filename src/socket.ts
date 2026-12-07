@@ -75,17 +75,22 @@
 // -- while dedupe silently no-ops whatever already succeeded the first
 // time.
 //
-// ACK: after a batch of frames is processed (replay, backfill, or live),
-// this client tells salt-api how far it got with a single, coalesced
-// `GET /api/v1/agent/updates?after=<highest processed id>&timeout=0&limit=1`
-// call -- there is no dedicated ack action on the channel; `after` on this
-// endpoint already IS salt-api's ack (see AgentUpdatesController). This is
-// event-driven: at most one ack in flight, and at most one more queued
-// behind it for whatever arrived while it was out -- never a timer. Its
-// only purpose is so a FRESH connection (a lost local cursorStore, or a
-// process that has never held one) resumes near here instead of replaying
-// up to 7 days of backlog; this client's own resume point still comes only
-// from cursorStore, per the persistence rule above.
+// ACK (lock A7, wake delivery acceptance): after a batch of frames is
+// processed (replay, backfill, or live), the client sends
+// `perform("ack", {after})` on the confirmed AgentUpdatesChannel
+// subscription -- Action Cable `{command:"message", identifier, data:
+// '{"action":"ack","after":N}'}`. `after` is the highest processed id, never
+// above (lowest in-flight handler id - 1), so an envelope whose handler is
+// still running is never accepted; salt-api stamps `delivered_at` only for
+// wake envelopes at or below `after`. Serving an envelope is never
+// acceptance -- only this ack is. The ack is forward-only (a repeat of the
+// same cursor is not sent), event-driven, and leaves with no HTTP request.
+// FALLBACK: only while no subscription is confirmed (or the socket is not
+// open) does the old `GET /api/v1/agent/updates?after=<id>&timeout=0&limit=1`
+// call run -- `after` on that endpoint is the same ack server-side. Its
+// other purpose is unchanged: a FRESH connection (a lost local cursorStore)
+// resumes from the server's ack instead of replaying up to 7 days of
+// backlog; this client's own resume point still comes only from cursorStore.
 //
 // BACKFILL: `replay_done.more: true` means AgentUpdatesChannel's own
 // MAX_BACKLOG_REPLAY (500 rows) actually truncated the backlog. The socket
@@ -678,9 +683,28 @@ export function createSocketClient(options: SocketClientOptions): SocketClient {
   function noteProcessed(id: number): void {
     if (id > highestProcessed) highestProcessed = id;
   }
+  // The live connection's cable-native ack: `perform("ack", {after})` on the
+  // confirmed AgentUpdatesChannel subscription (lock A7). Null while no
+  // subscription is confirmed (then the HTTP ack below is the fallback).
+  let cableAck: ((after: number) => boolean) | null = null;
+  let lastCableAck = 0;
   function runAck(): void {
     if (stopped) return;
     if (ackable() <= 0) return; // nothing processed yet (or only rows still in a handler) -- nothing to ack
+    if (cableAck) {
+      // `after` is ackable(): never above (lowest in-flight id - 1), so an
+      // envelope whose handler is still running is never accepted. The
+      // server stamps delivered_at only for wake envelopes at or below it.
+      const after = ackable();
+      if (after <= lastCableAck) return; // forward only; nothing new to say
+      if (cableAck(after)) {
+        lastCableAck = after;
+        void persistCursor(after).catch((err) => {
+          logger.error(`[socket ${agentId}] persisting cursor ${after} after a cable ack failed: ${(err as Error).message}`);
+        });
+        return;
+      }
+    }
     if (ackInFlight) {
       ackPending = true;
       return;
@@ -825,6 +849,7 @@ export function createSocketClient(options: SocketClientOptions): SocketClient {
           if (settled) return;
           settled = true;
           closed = true;
+          cableAck = null;
           clearPingTimer();
           currentSocket = null;
           // Wait for this connection's own backfillTail (if any) to notice
@@ -904,6 +929,19 @@ export function createSocketClient(options: SocketClientOptions): SocketClient {
           }
           if (type === "confirm_subscription") {
             subscribed = true;
+            const subscribedIdentifier = frame.identifier as string | undefined;
+            cableAck = (after: number) => {
+              if (closed || socket.readyState !== 1 /* OPEN */ || !subscribedIdentifier) return false;
+              try {
+                socket.send(
+                  JSON.stringify({ command: "message", identifier: subscribedIdentifier, data: JSON.stringify({ action: "ack", after }) }),
+                );
+                return true;
+              } catch {
+                return false;
+              }
+            };
+            lastCableAck = 0;
             logger.info(`[socket ${agentId}] subscribed (cursor ${localCursor})`);
             return true;
           }
