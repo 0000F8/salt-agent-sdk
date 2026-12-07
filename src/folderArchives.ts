@@ -30,7 +30,6 @@ export interface FolderArchive {
   file_count: number;
 }
 
-/** `{name (at most 80), note? (at most 500)}`: file under the archive of this name, made if new (names are unique per folder, case-insensitive). */
 /** One row of `GET /api/v1/folders/:id/files`. `uploader_id` is the original creator; `last_replaced_by_id`/`last_replaced_at` are server-written from the authenticated caller on every versioned replace, null until a replace. The last actor is `last_replaced_by_id ?? uploader_id`. */
 export interface FolderFile {
   last_replaced_by_id?: SaltId | null;
@@ -46,6 +45,7 @@ export function folderFileLastActor(f: FolderFile): { id: SaltId | null; source:
   return { id: null, source: "none" };
 }
 
+/** `{name (at most 80), note? (at most 500)}`: file under the archive of this name, made if new (names are unique per folder, case-insensitive). */
 export interface ArchiveSpec {
   name: string;
   note?: string;

@@ -154,3 +154,10 @@ test("G28 wakes.create sends the clock repeat_rule; G50 setStateFolder patches t
   assert.strictEqual(sdk.folderFileLastActor({ uploader_id: "u1", last_replaced_by_id: "u2" }).id, "u2");
   assert.deepStrictEqual(sdk.folderFileLastActor({ uploader_id: "u1", last_replaced_by_id: null }), { id: "u1", source: "uploader" });
 });
+
+test("roomControl.listChatDelegations reads GET /chats/:id/delegations with before and limit", async () => {
+  const { calls, client } = make(() => ({ chat_id: "c1", delegations: [], next_before: null }));
+  await client.roomControl.listChatDelegations("k", "c1");
+  await client.roomControl.listChatDelegations("k", "c1", { before: "m9", limit: 20 });
+  assert.deepStrictEqual(calls.map((c) => `${c.method} ${c.url}`), ["GET /api/v1/chats/c1/delegations", "GET /api/v1/chats/c1/delegations?before=m9&limit=20"]);
+});
