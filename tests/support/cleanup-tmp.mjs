@@ -4,6 +4,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { syncBuiltinESMExports } from "node:module";
 
 const made = new Set();
 const real = fs.mkdtempSync;
@@ -14,10 +15,12 @@ fs.mkdtempSync = function (prefix, ...rest) {
   try {
     const abs = path.resolve(String(dir));
     const rel = path.relative(root, fs.realpathSync(abs));
-    if (!rel.startsWith("..") && /^(salt|reg-)/.test(path.basename(abs))) made.add(abs);
+    if (!rel.startsWith("..") && /^(salt|saltme-|reg-)/.test(path.basename(abs))) made.add(abs);
   } catch {}
   return dir;
 };
+// Files that `import { mkdtempSync } from "node:fs"` see the patched function too.
+syncBuiltinESMExports();
 
 process.on("exit", () => {
   for (const dir of made) {
