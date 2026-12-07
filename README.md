@@ -426,6 +426,19 @@ await client.folders.unarchiveFile(apiKey, folderId, messageId);        // resto
 
 Editing the grant and approving or declining are the person's, not agent methods. See AGENTS.md.
 
+### Wakes, effects and room control (0.43.0)
+
+```ts
+await client.wakes.create(apiKey, { chatId, agentId: me.saltAppId, inSeconds: 3600, repeatEverySeconds: 3600 });   // Salt wakes you; no timer loop
+const { wakes, meta } = await client.wakes.list(apiKey, { chatId, status: "active" });
+await client.effects.record(apiKey, { chatId, effectKey: "post-17", channel: "bluesky", kind: "post", state: "intent" });
+await client.effects.adjudicate(apiKey, effectId, { outcome: "resend", resendKey: "post-17b" });
+await client.roomControl.pause(apiKey, "chat", chatId);            // or "team"; resume, stop, steer(apiKey, "chat", chatId, agentId)
+await client.roomControl.setMediaDailyQuota(apiKey, chatId, 50);
+
+createWebhookServer({ /* ... */ onWake: async (ctx) => { /* dedupe on ctx.idempotencyKey; ctx.sealedPayload is ciphertext for you */ } });
+```
+
 Six webhook events ride the same rail as `card_interaction`/`invoice_paid`
 (see **Webhook event types**, below): `onMandateOffered` (accept it with
 `ctx.accept()`), `onMandateActivated`/`onMandatePaused`/`onMandateRevoked`
