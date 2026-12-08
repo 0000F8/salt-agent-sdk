@@ -7,6 +7,8 @@ separately from this file.
 
 ## 0.44.0 — 2026-12-07
 
+- **Room pause holds messages (Salt).** Descriptions of `room_pause`, `room_resume`, `room_stop` and `room_control_get` now say a message posted while a room is paused is held and delivered to the agent(s) on resume, once each, in order; stop drops held messages; the control state carries `held_messages: {total, by_agent}`. Descriptions and docs only; no version bump.
+
 - **Signed design-gap answers (Salt GA).** `client.roomControl.listChatDelegations` and the action `chat_delegations_list` (read of a chat's delegations). `client.roomControl.setStateFolder` and `room_set_state_folder` (G50: the chat's state folder). Wakes type `repeat_rule` and `repeat_every_seconds` (G28 clock repeat). Refused effect state and `isEffectRefused` (G18). `FolderFile` carries the last actor (G51). `can_decide` on exercises (G49). Tests in `tests/wakes-effects-control.test.js`.
 - **Test helpers no longer leak temp dirs.** `tests/support/cleanup-tmp.mjs` is preloaded by `npm test` and removes every `salt-*` dir a test file made under the OS temp dir when its process exits.
 

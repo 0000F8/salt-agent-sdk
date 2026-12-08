@@ -239,7 +239,7 @@ function controlBase(kind: RoomKind, id: SaltId): string {
 
 export function buildRoomControl(request: Req) {
   return {
-    /** `GET .../control`: status, caps, meters, `wake_acl`, `viewer` and the per-agent enforcement labels. */
+    /** `GET .../control`: status, caps, meters, `wake_acl`, `viewer`, the per-agent enforcement labels and `held_messages: {total, by_agent}` (messages held while the room is paused; delivered on resume, dropped on stop). */
     async get(apiKey: string, kind: RoomKind, id: SaltId): Promise<Record<string, unknown>> {
       return request("GET", controlBase(kind, id), apiKey);
     },
