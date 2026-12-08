@@ -250,7 +250,7 @@ export function buildRoomControl(request: Req) {
       if (p.wakeAcl !== undefined) body.wake_acl = p.wakeAcl;
       return request("PATCH", controlBase(kind, id), apiKey, body);
     },
-    /** `POST .../control/pause`: suspends wakes and refuses new dispatch for THIS room. Posting a message is never refused. */
+    /** `POST .../control/pause`: suspends wakes and refuses new dispatch for THIS room. Posting a message is never refused: a message posted while paused is held and delivered to the agent(s) on resume, once each, in order (stop drops it). */
     async pause(apiKey: string, kind: RoomKind, id: SaltId): Promise<Record<string, unknown>> {
       return request("POST", `${controlBase(kind, id)}/pause`, apiKey);
     },

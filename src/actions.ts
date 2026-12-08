@@ -1745,7 +1745,7 @@ export function createActions(options: ActionsOptions) {
     },
     {
       name: "room_stop",
-      description: "Stop a room: pause plus a terminal cancel of its wake occurrences and of in-flight work Salt can name. Messages held during a pause are dropped, not delivered (held_messages goes to zero).",
+      description: "Stop a room: pause plus a terminal cancel of its wake occurrences and of in-flight work Salt can name. Messages held during a pause are dropped, not delivered.",
       schema: { type: "object", properties: roomProps },
       execute: async (caller: AgentIdentity, input: any, ctx: ActionContext) => {
         const r = roomKind(input, ctx);
