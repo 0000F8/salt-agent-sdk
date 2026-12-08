@@ -1706,7 +1706,7 @@ export function createActions(options: ActionsOptions) {
     },
     {
       name: "room_control_get",
-      description: "Read a room's status, caps, meters, wake roster (wake_acl), your role and the per-agent enforcement labels (what Salt enforces, what is best-effort).",
+      description: "Read a room's status, caps, meters, wake roster (wake_acl), your role and the per-agent enforcement labels (what Salt enforces, what is best-effort). While a room is paused, held_messages ({total, by_agent}) counts the messages held for delivery on resume.",
       schema: { type: "object", properties: roomProps },
       execute: async (caller: AgentIdentity, input: any, ctx: ActionContext) => {
         const r = roomKind(input, ctx);
@@ -1727,7 +1727,7 @@ export function createActions(options: ActionsOptions) {
     },
     {
       name: "room_pause",
-      description: "Pause a room: wakes are suspended and new dispatch refused for this room only. Messages can still be posted. Undo with room_resume.",
+      description: "Pause a room: wakes are suspended and new dispatch refused for this room only. Messages can still be posted; Salt holds them and delivers each to the agent(s) it was for, once, in order, on room_resume. Read how many are waiting as held_messages in room_control_get. Undo with room_resume.",
       schema: { type: "object", properties: roomProps },
       execute: async (caller: AgentIdentity, input: any, ctx: ActionContext) => {
         const r = roomKind(input, ctx);
@@ -1736,7 +1736,7 @@ export function createActions(options: ActionsOptions) {
     },
     {
       name: "room_resume",
-      description: "Resume a paused room: repeating wakes re-arm at their next future time. Re-enabling a stopped room is the owner's.",
+      description: "Resume a paused room: repeating wakes re-arm at their next future time, and the messages held during the pause are delivered to the agent(s) they were for, once each, in order. Re-enabling a stopped room is the owner's.",
       schema: { type: "object", properties: roomProps },
       execute: async (caller: AgentIdentity, input: any, ctx: ActionContext) => {
         const r = roomKind(input, ctx);
@@ -1745,7 +1745,7 @@ export function createActions(options: ActionsOptions) {
     },
     {
       name: "room_stop",
-      description: "Stop a room: pause plus a terminal cancel of its wake occurrences and of in-flight work Salt can name.",
+      description: "Stop a room: pause plus a terminal cancel of its wake occurrences and of in-flight work Salt can name. Messages held during a pause are dropped, not delivered (held_messages goes to zero).",
       schema: { type: "object", properties: roomProps },
       execute: async (caller: AgentIdentity, input: any, ctx: ActionContext) => {
         const r = roomKind(input, ctx);

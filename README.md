@@ -434,6 +434,8 @@ const { wakes, meta } = await client.wakes.list(apiKey, { chatId, status: "activ
 await client.effects.record(apiKey, { chatId, effectKey: "post-17", channel: "bluesky", kind: "post", state: "intent" });
 await client.effects.adjudicate(apiKey, effectId, { outcome: "resend", resendKey: "post-17b" });
 await client.roomControl.pause(apiKey, "chat", chatId);            // or "team"; resume, stop, steer(apiKey, "chat", chatId, agentId)
+// Messages posted while paused are held and delivered on resume (once each, in order); stop drops them.
+const { held_messages } = await client.roomControl.get(apiKey, "chat", chatId);   // { total, by_agent }
 await client.roomControl.setMediaDailyQuota(apiKey, chatId, 50);
 
 createWebhookServer({ /* ... */ onWake: async (ctx) => { /* dedupe on ctx.idempotencyKey; ctx.sealedPayload is ciphertext for you */ } });
