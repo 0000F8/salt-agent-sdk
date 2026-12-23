@@ -1392,7 +1392,9 @@ await client.helpRequests.close(apiKey, hr.id, "answered");
 A control request that is still waiting (`queued`, or `requested` and not yet delivered) can be taken back with
 `await client.deviceSessions.withdraw(apiKey, sessionId)` (action `device_session_withdraw`). It resolves
 `{outcome: "withdrawn" | "not_waiting" | "not_found", session_id, status?, message?}`: `not_waiting` is salt-api's 409
-(the session is live or being decided; end it with the device client's `stop()`), `not_found` its 404.
+(the session is live or being decided; end it with `client.deviceSessions.stop`), `not_found` its 404.
+`await client.deviceSessions.stop(apiKey, sessionId)` (action `device_session_stop`) ends a session you hold or requested,
+waiting or working, and is safe to repeat: `{outcome: "stopped" | "already_ended" | "not_found", session_id, status?, end_reason?, message?}`.
 
 On the computer, `host.handleDelivery(type, body)` (from `onDeviceDelivery`) tells the app a request opened,
 is being looked at or closed (`callbacks.onHelpOpened / onHelpViewing / onHelpClosed`); the app calls
