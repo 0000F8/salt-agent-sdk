@@ -1810,6 +1810,29 @@ export function createActions(options: ActionsOptions) {
       execute: async (caller: AgentIdentity) => client.getUnread(caller.apiKey),
     },
     {
+      name: "notification_settings_get",
+      description: "Your own notification settings: a category x channel grid (categories chats, posts, money, jobs, access, agents, devices, plugins, account; channels in_app, push, email) plus the masters notify_messages (push) and notify_emails (email). Read-only. Critical kinds stay in the bell whatever in_app says.",
+      schema: { type: "object", properties: {} },
+      execute: async (caller: AgentIdentity) => client.getNotificationSettings(caller.apiKey),
+    },
+    {
+      name: "notification_settings_set",
+      description: "Set one or several notification cells in one call. `categories` is {<category>: {in_app|push|email: true|false}}, e.g. {\"chats\": {\"push\": false}}. Only the named cells change; every value must be a real true or false. Idempotent; returns the whole grid.",
+      schema: {
+        type: "object",
+        properties: { categories: { type: "object", description: "Cells to change, e.g. {\"money\": {\"push\": false, \"email\": false}}." } },
+        required: ["categories"],
+      },
+      execute: async (caller: AgentIdentity, input: any) => client.setNotificationSettings(caller.apiKey, input?.categories),
+    },
+    {
+      name: "notification_masters_set",
+      description: "Set the two master switches: notify_messages (push) and notify_emails (email). Pass one or both as a real true or false. A channel is on only when its cell in the grid AND its master allow it. Returns both masters as they now stand.",
+      schema: { type: "object", properties: { notify_messages: { type: "boolean" }, notify_emails: { type: "boolean" } } },
+      execute: async (caller: AgentIdentity, input: any) =>
+        client.setNotificationMasters(caller.apiKey, { notifyMessages: input?.notify_messages, notifyEmails: input?.notify_emails }),
+    },
+    {
       name: "chat_mark_read",
       description: "Mark a chat read up to its newest message, for your own seat. Forward-only and retry-safe: a call that moves nothing writes nothing. Other members see a Read tick only if you share read receipts.",
       schema: { type: "object", properties: { chat_id: { type: "string", description: "Defaults to the current chat." } } },

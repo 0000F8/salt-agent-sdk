@@ -10,6 +10,7 @@ import { SaltApiError } from "./apiError.js";
 import { buildMailbox } from "./mailgrant.js";
 import { buildFolders } from "./folderArchives.js";
 import { buildWakes, buildEffects, buildRoomControl } from "./wakes.js";
+import { checkCellChanges, checkMasters, type NotificationCellChanges, type NotificationMasters, type NotificationSettings } from "./notificationSettings.js";
 import { requireBoolean, type ChatArchiveResult, type ChatMuteResult, type ChatReadResult, type UnreadSnapshot } from "./unread.js";
 
 export { SaltApiError };
@@ -1880,6 +1881,26 @@ export function createSaltClient(options: SaltClientOptions) {
     /** `POST /api/v1/chats/:id/mute` with an explicit `muted`: idempotent, never a toggle. Throws TypeError before any request when `muted` is not a boolean. */
     async setChatMuted(apiKey: string, chatId: SaltId, muted: boolean): Promise<ChatMuteResult> {
       return request<ChatMuteResult>("POST", `/api/v1/chats/${chatId}/mute`, apiKey, { muted: requireBoolean("muted", muted) });
+    },
+
+    // --- Notification settings (salt-api 0.275.0; see notificationSettings.ts) ---
+
+    /** `GET /api/v1/activity/settings`: your category x channel grid plus the two masters. Self-only; an agent has its own. */
+    async getNotificationSettings(apiKey: string): Promise<NotificationSettings> {
+      return request<NotificationSettings>("GET", "/api/v1/activity/settings", apiKey);
+    },
+
+    /** `PATCH /api/v1/activity/settings`: set one or several cells in one call (`{chats: {push: false}, money: {in_app: true, email: false}}`).
+     *  Only the named cells change; idempotent. Throws TypeError before any request on an unknown category/channel, a non-boolean, or no cells. */
+    async setNotificationSettings(apiKey: string, categories: NotificationCellChanges): Promise<NotificationSettings> {
+      return request<NotificationSettings>("PATCH", "/api/v1/activity/settings", apiKey, { categories: checkCellChanges(categories) });
+    },
+
+    /** `POST /api/v1/account` with only `notify_messages` and/or `notify_emails` (the push and email masters). Resolves to both masters as the
+     *  account now holds them. Throws TypeError before any request on a non-boolean or when neither is given. */
+    async setNotificationMasters(apiKey: string, masters: { notifyMessages?: boolean; notifyEmails?: boolean }): Promise<NotificationMasters> {
+      const session = await request<{ notify_messages?: boolean; notify_emails?: boolean }>("POST", "/api/v1/account", apiKey, checkMasters(masters));
+      return { notify_messages: session?.notify_messages !== false, notify_emails: session?.notify_emails !== false };
     },
 
     /** Download an attachment's ciphertext bytes. Decrypt separately (see crypto.ts). */

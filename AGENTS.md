@@ -37,6 +37,8 @@ Run from the repo root. All verified directly in this repo, 2026-09-27.
 - `src/unread.ts` — types for `client.getUnread`/`markChatRead`/`setChatArchived`/
   `setChatMuted` and the `unread` live event (`parseUnreadLive`, delivered to
   `createSocketClient`'s `onUnreadChanged`).
+- `src/notificationSettings.ts` — types, category/channel lists and the client-side checks for
+  `client.getNotificationSettings`/`setNotificationSettings`/`setNotificationMasters`.
 - `src/sessions.ts` — per-(identity, chat) memory (`MemorySessionStore`/
   `FileSessionStore`, transcript tail, hand-off session-note format).
 - `src/scriptJob.ts` — `runScriptJob` and `SeenStore` (`MemorySeenStore`/
