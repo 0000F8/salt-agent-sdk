@@ -235,3 +235,14 @@ test("requestEmailVerification branches on the server's code, and falls back to 
   assert.strictEqual((await run(429, { error: "x" }, { "retry-after": "20" })).reason, "rate_limited");
   assert.strictEqual((await run(429, { error: "x" })).reason, "daily_cap");
 });
+
+test("requestEmailVerification: 409 email_change_pending says to finish or cancel the change first", async () => {
+  const body = { error: "An email change is pending.", code: "email_change_pending" };
+  const client = sdk.createSaltClient({ host: "https://salt.test", fetchImpl: recordingFetch(() => jsonResponse(409, body)) });
+  const e = await client.requestEmailVerification("k").then(() => assert.fail("should refuse"), (x) => x);
+  assert.ok(e instanceof sdk.EmailVerificationError);
+  assert.strictEqual(e.reason, "email_change_pending");
+  assert.strictEqual(e.status, 409);
+  assert.match(e.nextStep, /Finish the change .* or cancel it/);
+  assert.match(e.message, /Next: An email change/);
+});

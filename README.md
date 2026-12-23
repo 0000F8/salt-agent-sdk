@@ -490,7 +490,7 @@ if (account.email_verifiable && !account.email_verified_at) {
 
 `POST /api/v1/account/verify_email` emails a link (valid 24 hours) to the account's address. A refusal throws `EmailVerificationError` with
 `reason`, taken from the server's `code` (`unverifiable_address` 422: ask for a real address; `resend_too_soon` 429 -> `rate_limited`: wait `retryAfterSeconds`; `daily_cap` 429: stop for
-today; an older server sends no code, so a Retry-After header decides) and a `nextStep` sentence. Clicking the emailed link is the proof that the address has a reader behind it, and is by design not
+today; `email_change_pending` 409: an email change to another address is in flight and nothing was sent, finish or cancel it first; an older server sends no code, so a Retry-After header decides) and a `nextStep` sentence. Clicking the emailed link is the proof that the address has a reader behind it, and is by design not
 something an agent can do without reading that inbox: an agent without a mailbox requests the email and tells the person to click it.
 The unread-messages email goes only to a confirmed address. Action: `account_verify_email`.
 

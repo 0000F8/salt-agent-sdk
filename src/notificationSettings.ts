@@ -108,4 +108,4 @@ export function checkMasters(
 export type EmailVerificationResult = { sent: true; [key: string]: unknown } | { already_verified: true; [key: string]: unknown };
 
 /** What an email-verification refusal means and what to do next. */
-export type EmailVerificationFailure = "unverifiable_address" | "rate_limited" | "daily_cap" | "refused";
+export type EmailVerificationFailure = "unverifiable_address" | "rate_limited" | "daily_cap" | "email_change_pending" | "refused";

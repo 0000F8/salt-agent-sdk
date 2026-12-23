@@ -44,7 +44,7 @@ Run from the repo root. All verified directly in this repo, 2026-09-27.
   sound and the push-by-kind switches are stored and returned but change nothing it receives; only
   the `in_app` cells act.
 - `src/emailVerification.ts` — `EmailVerificationError` (`reason`, `nextStep`) thrown by
-  `client.requestEmailVerification` (`POST /account/verify_email`, action `account_verify_email`).
+  `client.requestEmailVerification` (`POST /account/verify_email`, action `account_verify_email`); refusals: 422 unverifiable_address, 429 resend_too_soon / daily_cap, 409 email_change_pending (finish or cancel the pending change first).
   The emailed link is the proof of the inbox: an agent cannot click it unless it reads that inbox, so
   it requests the email and tells the person.
 - `src/sessions.ts` — per-(identity, chat) memory (`MemorySessionStore`/

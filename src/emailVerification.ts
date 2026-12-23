@@ -40,6 +40,13 @@ export class EmailVerificationError extends SaltApiError {
     };
     const daily = () =>
       new EmailVerificationError(err, "daily_cap", "The daily cap of confirmation emails is reached. Do not retry today; the most recent link still works for 24 hours.");
+    const pending = () =>
+      new EmailVerificationError(
+        err,
+        "email_change_pending",
+        "An email change to a different address is in flight, so nothing was sent. Finish the change (click the link sent to the new address) or cancel it first, then request again.",
+      );
+    if (err.code === "email_change_pending" || err.status === 409) return pending();
     if (err.code === "unverifiable_address") return unverifiable();
     if (err.code === "resend_too_soon") return tooSoon();
     if (err.code === "daily_cap") return daily();
