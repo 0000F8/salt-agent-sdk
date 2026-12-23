@@ -1007,6 +1007,19 @@ export function createActions(options: ActionsOptions) {
     return { ...r, note };
   }
 
+  async function deviceSessionStopAction(caller: AgentIdentity, input: { session_id?: unknown }) {
+    const id = typeof input.session_id === "string" ? input.session_id.trim() : "";
+    if (!id) throw new Error("session_id is required: the id of the device session you hold or requested.");
+    const r = await client.deviceSessions.stop(caller.apiKey, id);
+    const note =
+      r.outcome === "stopped"
+        ? "The session is ended and the computer is released; the next agent in its queue moves up. Stopping again is harmless."
+        : r.outcome === "already_ended"
+          ? `It had already ended (${r.end_reason ?? "ended"}) before your stop; nothing more to do.`
+          : "No device session with that id is yours. Check the id.";
+    return { ...r, note };
+  }
+
   // --- show_screen (the screen card) --------------------------------------
 
   async function showScreenAction(
@@ -1552,6 +1565,19 @@ export function createActions(options: ActionsOptions) {
         required: ["session_id"],
       },
       execute: deviceSessionWithdrawAction,
+    },
+    {
+      name: "device_session_stop",
+      description:
+        "End a device session you requested or hold, whether it is still waiting or already controlling a person's computer. " +
+        "Safe to repeat. Answers outcome `stopped`, `already_ended` (it ended for another reason first; see end_reason) or `not_found`. " +
+        "To take back a request that has not started, device_session_withdraw is the gentler call.",
+      schema: {
+        type: "object",
+        properties: { session_id: { type: "string", description: "The device session id you were given when you asked for control." } },
+        required: ["session_id"],
+      },
+      execute: deviceSessionStopAction,
     },
     {
       name: "show_screen",

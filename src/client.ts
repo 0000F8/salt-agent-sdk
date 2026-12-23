@@ -83,6 +83,17 @@ export interface DeviceSessionWithdrawResult {
   message?: string;
 }
 
+/** What `client.deviceSessions.stop` reports. `stopped`: the session is ended by you (`end_reason: "stopped_by_agent"`; salt-api
+ *  answers 200 the same way when you stop one twice); `already_ended`: it had ended for another reason (see `end_reason`, e.g. the
+ *  person stopped it or the lease ran out) before your stop; `not_found`: 404, no such session for this agent. */
+export interface DeviceSessionStopResult {
+  outcome: "stopped" | "already_ended" | "not_found";
+  session_id: SaltId;
+  status?: string;
+  end_reason?: string;
+  message?: string;
+}
+
 export interface ListHelpRequestsParams {
   state?: "open" | "all";
   chatId?: SaltId;
@@ -3566,6 +3577,29 @@ export function createSaltClient(options: SaltClientOptions) {
           if (err instanceof SaltApiError && (err.status === 409 || err.status === 404)) {
             const sentence = (err.body as { error?: unknown } | undefined)?.error;
             return { outcome: err.status === 409 ? "not_waiting" : "not_found", session_id: id, ...(typeof sentence === "string" ? { message: sentence } : {}) };
+          }
+          throw err;
+        }
+      },
+      /**
+       * `POST /api/v1/device_sessions/:id/stop`: end a session you hold, whether it is waiting or working (idempotent: stopping an
+       * ended session is a 200, not an error). A 404 resolves `{outcome: "not_found"}`; any other failure throws `SaltApiError`.
+       */
+      async stop(apiKey: string, sessionId: SaltId): Promise<DeviceSessionStopResult> {
+        const id = String(sessionId);
+        try {
+          const res = await request<{ status?: string; end_reason?: string | null } | undefined>("POST", `/api/v1/device_sessions/${encodeURIComponent(id)}/stop`, apiKey);
+          const endReason = typeof res?.end_reason === "string" ? res.end_reason : undefined;
+          return {
+            outcome: endReason && endReason !== "stopped_by_agent" ? "already_ended" : "stopped",
+            session_id: id,
+            ...(typeof res?.status === "string" ? { status: res.status } : {}),
+            ...(endReason ? { end_reason: endReason } : {}),
+          };
+        } catch (err) {
+          if (err instanceof SaltApiError && err.status === 404) {
+            const sentence = (err.body as { error?: unknown } | undefined)?.error;
+            return { outcome: "not_found", session_id: id, ...(typeof sentence === "string" ? { message: sentence } : {}) };
           }
           throw err;
         }
