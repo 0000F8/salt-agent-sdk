@@ -468,8 +468,24 @@ export interface SocketClientOptions extends WebhookServerOptions {
    *  device, a delete, a mute, an archive, leaving). Carries a chat id only, never counts or content: call
    *  `client.getUnread(apiKey)` and replace what you hold. Not a signed envelope (it rides the authenticated cable stream
    *  directly), never queued behind envelope handlers, never replayed: the cable does not resend what it missed while you
-   *  were disconnected, so also fetch once after `start()`. A handler error is logged and never affects delivery. */
+   *  were disconnected: refetch in `onConnected`. A handler error is logged and never affects delivery. */
   onUnreadChanged?: (ctx: UnreadChangedContext) => Promise<void> | void;
+  /** Fired each time the AgentUpdatesChannel subscription is CONFIRMED (the first connect and every reconnect after a drop).
+   *  Live events (`onUnreadChanged`, and any other `{type:"live"}` frame) are never replayed, so whatever you derive from
+   *  them goes stale across a gap: refetch here (`client.getUnread(apiKey)`, `client.getNotificationSettings(apiKey)`).
+   *  Because the subscription is already confirmed when this fires, an event after your refetch's read reaches
+   *  `onUnreadChanged` as usual: nothing falls between the two. `first` is true for the first confirmed subscription since
+   *  `start()`, false after a reconnect; `connection` counts confirmed subscriptions from 1. Not awaited by the socket;
+   *  an error is logged and never affects delivery. No timer: it fires only when the server confirms a subscription. */
+  onConnected?: (ctx: SocketConnectedContext) => Promise<void> | void;
+}
+
+/** What `onConnected` receives. */
+export interface SocketConnectedContext {
+  /** True for the first confirmed subscription since `start()`; false for a reconnect. */
+  first: boolean;
+  /** 1 for the first confirmed subscription since `start()`, 2 for the next, and so on. */
+  connection: number;
 }
 
 export interface SocketClient {
@@ -565,6 +581,7 @@ export function createSocketClient(options: SocketClientOptions): SocketClient {
   const apiKey = options.apiKey;
 
   let stopped = true;
+  let confirmedConnections = 0;
   let loopPromise: Promise<void> | null = null;
   let currentSocket: WebSocket | null = null;
   let currentAbort: AbortController | null = null;
@@ -953,6 +970,13 @@ export function createSocketClient(options: SocketClientOptions): SocketClient {
             };
             lastCableAck = 0;
             logger.info(`[socket ${agentId}] subscribed (cursor ${localCursor})`);
+            if (options.onConnected) {
+              confirmedConnections += 1;
+              const ctx: SocketConnectedContext = { first: confirmedConnections === 1, connection: confirmedConnections };
+              Promise.resolve()
+                .then(() => options.onConnected!(ctx))
+                .catch((err) => logger.error(`[socket ${agentId}] onConnected failed: ${(err as Error).message}`));
+            }
             return true;
           }
           if (type === "reject_subscription") {
@@ -1122,6 +1146,7 @@ export function createSocketClient(options: SocketClientOptions): SocketClient {
     start() {
       if (loopPromise) return; // already running
       stopped = false;
+      confirmedConnections = 0;
       loopPromise = loop().catch((err) => logger.error(`[socket ${agentId}] loop exited unexpectedly: ${(err as Error).message}`));
     },
     async stop() {

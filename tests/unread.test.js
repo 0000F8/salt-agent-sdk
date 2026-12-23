@@ -208,3 +208,62 @@ test("a throwing onUnreadChanged is logged and the next event still arrives", as
   assert.deepStrictEqual(heard, ["b"]);
   assert.ok(errors.some((e) => /onUnreadChanged failed: boom/.test(e)));
 });
+
+test("onConnected fires on each confirmed subscription: first=true once, then first=false after a dropped connection reconnects", async (t) => {
+  const wss = new WebSocketServer({ port: 0, host: "127.0.0.1" });
+  await new Promise((r) => wss.on("listening", r));
+  t.after(() => new Promise((r) => { for (const c of wss.clients) c.terminate(); wss.close(() => r()); }));
+  const sockets = [];
+  wss.on("connection", (ws) => {
+    sockets.push(ws);
+    ws.send(JSON.stringify({ type: "welcome" }));
+    ws.on("message", (raw) => {
+      const msg = JSON.parse(raw.toString());
+      if (msg.command === "subscribe") {
+        ws.send(JSON.stringify({ identifier: msg.identifier, type: "confirm_subscription" }));
+        ws.send(JSON.stringify({ identifier: msg.identifier, message: { type: "replay_done", cursor: 0 } }));
+      }
+    });
+  });
+  const connected = [];
+  const heard = [];
+  const errors = [];
+  const socket = sdk.createSocketClient({
+    host: `http://127.0.0.1:${wss.address().port}`, apiKey: "k", agentId: "ws-connected",
+    client: { async getWebhookSecret() { return "s"; }, trackEvent() {} },
+    identities: { get: () => undefined, all: () => [], register() {}, reassignId: () => undefined },
+    pgpPassphrase: "x", logger: { info() {}, error: (m) => errors.push(m) },
+    cursorStore: sdk.MemoryCursorStore(), dedupeStore: sdk.MemoryDedupeStore(),
+    fetchImpl: async () => jsonResponse(200, { updates: [], cursor: 0 }),
+    minBackoffMs: 10, maxBackoffMs: 20,
+    onConnected: (ctx) => { connected.push(ctx); if (connected.length === 1) throw new Error("boom"); },
+    onUnreadChanged: (ctx) => { heard.push(ctx.chatId); },
+  });
+  t.after(() => socket.stop());
+  const waitFor = async (p) => { const s = Date.now(); while (!p()) { if (Date.now() - s > 3000) throw new Error("timeout"); await new Promise((r) => setTimeout(r, 10)); } };
+  socket.start();
+  await waitFor(() => connected.length === 1);
+  assert.deepStrictEqual(connected[0], { first: true, connection: 1 });
+
+  sockets[0].terminate(); // the drop
+  await waitFor(() => connected.length === 2);
+  assert.deepStrictEqual(connected[1], { first: false, connection: 2 });
+  assert.ok(errors.some((e) => /onConnected failed: boom/.test(e)), "a throwing handler is logged and the reconnect still happened");
+
+  // live frames flow again on the new connection
+  const ident = JSON.stringify({ channel: "AgentUpdatesChannel" });
+  sockets[1].send(JSON.stringify({ identifier: ident, message: { type: "live", topic: "unread", action: "changed", id: "chat-9", data: {}, at: "t" } }));
+  await waitFor(() => heard.length === 1);
+  assert.deepStrictEqual(heard, ["chat-9"]);
+  assert.strictEqual(connected.length, 2, "no extra calls: nothing fires on a timer");
+});
+
+test("the mute, archive and read action texts say what the server does, not more", () => {
+  const actions = sdk.createActions({ client: { trackEvent() {} }, identities: { get: () => undefined, all: () => [] }, pgpPassphrase: "x" });
+  const text = (n) => actions.definitions.find((d) => d.name === n).description;
+  assert.match(text("chat_set_muted"), /mention of you/);
+  assert.match(text("chat_set_muted"), /leave `total`/);
+  assert.doesNotMatch(text("chat_set_muted"), /unread counts[^.]*unchanged/);
+  assert.match(text("chat_set_archived"), /never sends a push, not even for a mention/);
+  assert.match(text("chat_mark_read"), /send_read_receipts/);
+});

@@ -64,7 +64,7 @@ Run from the repo root. All verified directly in this repo, 2026-09-27.
   `AgentUpdatesChannel` stream but is NOT an `AgentUpdate` row: no numeric
   id, no signature, no cursor, no ack, never replayed. `socket.ts` handles it
   at arrival (like a control frame) and `onUnreadChanged` gets a chat id
-  only; the handler refetches `client.getUnread`. `setChatArchived` and
+  only; the handler refetches `client.getUnread`. Because live frames are never replayed, `onConnected` (fired on every confirmed subscription, `first` false after a reconnect) is where an agent refetches unread and notification settings. `setChatArchived` and
   `setChatMuted` take a required boolean and refuse anything else before the
   request, because salt-api toggles when the key is absent (deprecated).
 - **`postCard`'s response carries `resource_id`/`message_id`, never a

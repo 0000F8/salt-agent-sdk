@@ -10,7 +10,7 @@
 // agent's own AgentUpdatesChannel stream (socket mode only), never a loop over
 // `getUnread`: `createSocketClient({onUnreadChanged})`. The event carries a chat
 // id and nothing else; refetch `getUnread` and replace what you hold. The cable
-// never replays what it missed, so also refetch once after a (re)connect.
+// never replays what it missed, so refetch in `createSocketClient`'s `onConnected` (every confirmed subscription).
 import type { SaltId } from "./ids";
 
 /** `GET /api/v1/chats/unread`. `per_chat` holds every chat with unread messages except archived chats and held
