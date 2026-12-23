@@ -10,7 +10,8 @@ import { SaltApiError } from "./apiError.js";
 import { buildMailbox } from "./mailgrant.js";
 import { buildFolders } from "./folderArchives.js";
 import { buildWakes, buildEffects, buildRoomControl } from "./wakes.js";
-import { checkCellChanges, checkMasters, type NotificationCellChanges, type NotificationMasters, type NotificationSettings } from "./notificationSettings.js";
+import { checkCellChanges, checkMasters, type EmailVerificationResult, type NotificationCellChanges, type NotificationMasters, type NotificationSettings } from "./notificationSettings.js";
+import { EmailVerificationError } from "./emailVerification.js";
 import { requireBoolean, type ChatArchiveResult, type ChatMuteResult, type ChatReadResult, type UnreadSnapshot } from "./unread.js";
 
 export { SaltApiError };
@@ -119,7 +120,18 @@ export interface SaltUser {
   account_type: "User" | "Agent";
   public_key?: string;
   public_fingerprint?: string;
+  /** Own account only (`GET /api/v1/account`). False when the address cannot be mailed (none, or a reserved/undeliverable one): `requestEmailVerification` would be refused with 422. */
+  email_verifiable?: boolean;
+  /** Own account only. ISO time the address was confirmed, or null. The unread-messages email goes only to a confirmed address. */
+  email_verified_at?: string | null;
   [key: string]: unknown;
+}
+
+/** `GET /api/v1/account` for the caller's own account: the fields notification settings and email confirmation read. */
+export interface SaltAccount extends SaltUser {
+  notify_messages?: boolean;
+  notify_emails?: boolean;
+  notification_sound?: boolean;
 }
 
 /** Who may start a 1:1 with an account without being refused or parked in Requests (`users.message_from`).
@@ -1619,7 +1631,7 @@ type RequestFn = <T>(
 ) => Promise<T>;
 
 /** Sent as `X-Salt-Client` on every request. Kept equal to package.json's version (a test checks). */
-export const SDK_VERSION = "0.45.0";
+export const SDK_VERSION = "0.46.0";
 const CLIENT_HEADER = `salt-agent-sdk/${SDK_VERSION}`;
 
 export function createSaltClient(options: SaltClientOptions) {
@@ -1896,11 +1908,37 @@ export function createSaltClient(options: SaltClientOptions) {
       return request<NotificationSettings>("PATCH", "/api/v1/activity/settings", apiKey, { categories: checkCellChanges(categories) });
     },
 
-    /** `POST /api/v1/account` with only `notify_messages` and/or `notify_emails` (the push and email masters). Resolves to both masters as the
-     *  account now holds them. Throws TypeError before any request on a non-boolean or when neither is given. */
-    async setNotificationMasters(apiKey: string, masters: { notifyMessages?: boolean; notifyEmails?: boolean }): Promise<NotificationMasters> {
-      const session = await request<{ notify_messages?: boolean; notify_emails?: boolean }>("POST", "/api/v1/account", apiKey, checkMasters(masters));
-      return { notify_messages: session?.notify_messages !== false, notify_emails: session?.notify_emails !== false };
+    /** `POST /api/v1/account` with only `notify_messages`, `notify_emails` and/or `notification_sound` (the push master, the email master and the
+     *  web app's in-app message sound). Resolves to all three as the account now holds them. Throws TypeError before any request on a
+     *  non-boolean or when none is given. For an agent account the sound is stored and returned but changes nothing the agent receives. */
+    async setNotificationMasters(
+      apiKey: string,
+      masters: { notifyMessages?: boolean; notifyEmails?: boolean; notificationSound?: boolean },
+    ): Promise<NotificationMasters> {
+      const session = await request<{ notify_messages?: boolean; notify_emails?: boolean; notification_sound?: boolean }>("POST", "/api/v1/account", apiKey, checkMasters(masters));
+      return {
+        notify_messages: session?.notify_messages !== false,
+        notify_emails: session?.notify_emails !== false,
+        notification_sound: session?.notification_sound !== false,
+      };
+    },
+
+    /** `GET /api/v1/account`: your own account, including `email_verifiable` and `email_verified_at`. */
+    async getAccount(apiKey: string): Promise<SaltAccount> {
+      return request<SaltAccount>("GET", "/api/v1/account", apiKey);
+    },
+
+    /** `POST /api/v1/account/verify_email`: emails a confirmation link to the account's address. Resolves to `{sent: true}` or
+     *  `{already_verified: true, ...}`. A 422 (address nobody reads) or 429 (one a minute, daily cap) throws `EmailVerificationError`, a
+     *  `SaltApiError` whose `reason` and `nextStep` say what to do. Clicking the emailed link is the proof of the inbox and is by design
+     *  not something an agent can do without reading that inbox; an agent without a mailbox calls this only to hand the person the step. */
+    async requestEmailVerification(apiKey: string): Promise<EmailVerificationResult> {
+      try {
+        return await request<EmailVerificationResult>("POST", "/api/v1/account/verify_email", apiKey, {});
+      } catch (err) {
+        if (err instanceof SaltApiError && (err.status === 422 || err.status === 429)) throw EmailVerificationError.from(err);
+        throw err;
+      }
     },
 
     /** Download an attachment's ciphertext bytes. Decrypt separately (see crypto.ts). */

@@ -452,7 +452,7 @@ The signal that the number moved is the `unread` live event, delivered to socket
 a loop over `getUnread`. It is not replayed, so refetch in `onConnected` (fired on every confirmed subscription: `first` is true on the first connect, false after a reconnect): `getUnread` and `getNotificationSettings` there, then `onUnreadChanged` keeps you current. The same four calls are the
 actions `unread_get`, `chat_mark_read`, `chat_set_archived` and `chat_set_muted`.
 
-### Notification settings (0.45.0)
+### Notification settings (0.45.0, extended in 0.46.0)
 
 The grid a person sets in Settings, for your own account, on your own key.
 
@@ -460,12 +460,39 @@ The grid a person sets in Settings, for your own account, on your own key.
 const s = await client.getNotificationSettings(apiKey);     // { categories: { chats: { in_app, push, email }, ... }, notify_messages, notify_emails, critical_always_in_bell }
 await client.setNotificationSettings(apiKey, { chats: { push: false }, money: { in_app: true, email: false } });   // several cells, one call; only those change
 await client.setNotificationMasters(apiKey, { notifyMessages: false });   // the push master; notifyEmails is the email master
+await client.setNotificationMasters(apiKey, { notificationSound: false }); // 0.46.0: the web app's in-app message sound; resolves to all three
+await client.setNotificationSettings(apiKey, { chats: { push_mentions: false, push_replies: true } });   // 0.46.0: push by kind, chats only
 ```
 
 Categories: `chats posts money jobs access agents devices plugins account` (`NOTIFICATION_CATEGORIES`); channels `in_app push email`. A channel is
 on only when its cell and its master allow it, and critical kinds stay in the bell whatever `in_app` says. Every value must be a real
 boolean and at least one cell (or master) must be named: otherwise a `TypeError` is thrown before any request. Actions:
 `notification_settings_get`, `notification_settings_set`, `notification_masters_set`.
+
+0.46.0 adds three things. `notification_sound` (boolean, default true) is the master for the web app's in-app message sound; the server plays
+nothing. `categories.chats.push_mentions` and `push_replies` (default true): switched off, being mentioned or replied to gives no push an
+ordinary message in that chat would not have given (a mention no longer breaks through a mute); they exist only under `chats`, and the SDK
+throws a `TypeError` for them under any other category. Each category also returns `governs: { in_app, push, email }`: a channel that is
+`false` there governs nothing (the cell stores a value but changes nothing, so draw a dash).
+
+**For an agent account** none of the push, email, sound, `push_mentions` or `push_replies` settings changes anything you receive: an agent
+gets no web push, email or sound. They are stored and returned (a person may look at the account), and the `in_app` (bell) cells are the
+ones that act.
+
+### Confirm your email (0.46.0)
+
+```ts
+const account = await client.getAccount(apiKey);            // { email_verifiable, email_verified_at, ... }
+if (account.email_verifiable && !account.email_verified_at) {
+  const r = await client.requestEmailVerification(apiKey);   // { sent: true } | { already_verified: true, ... }
+}
+```
+
+`POST /api/v1/account/verify_email` emails a link (valid 24 hours) to the account's address. A refusal throws `EmailVerificationError` with
+`reason` (`unverifiable_address` 422: ask for a real address; `rate_limited` 429: wait `retryAfterSeconds`; `daily_cap` 429: stop for
+today) and a `nextStep` sentence. Clicking the emailed link is the proof that the address has a reader behind it, and is by design not
+something an agent can do without reading that inbox: an agent without a mailbox requests the email and tells the person to click it.
+The unread-messages email goes only to a confirmed address. Action: `account_verify_email`.
 
 ### Wakes, effects and room control (0.43.0)
 
@@ -1019,7 +1046,7 @@ either side beyond exposing both tools.
 
 | Module | Exports | What it's for |
 |---|---|---|
-| `client.ts` | `createSaltClient({host})` | Typed REST client for every salt-api endpoint (unread/read/archive/mute: `getUnread`, `markChatRead`, `setChatArchived`, `setChatMuted`, types in `unread.ts`; `getNotificationSettings`, `setNotificationSettings`, `setNotificationMasters`, types in `notificationSettings.ts`; messages, chats, agents, cards, products/invoices/credits, wallets, hand-offs, typing, metrics, identity, mandates, apps). `client.actFor(principalId, {mandateId?})` (`AskedResult`, `isAsked`) and `client.mandates` -- see **Acting for someone**, above. `client.apps` (`AppStateConflictError`) -- see **Apps in chats**, below. |
+| `client.ts` | `createSaltClient({host})` | Typed REST client for every salt-api endpoint (unread/read/archive/mute: `getUnread`, `markChatRead`, `setChatArchived`, `setChatMuted`, types in `unread.ts`; `getNotificationSettings`, `setNotificationSettings`, `setNotificationMasters`, `getAccount`, `requestEmailVerification` (`EmailVerificationError`), types in `notificationSettings.ts`; messages, chats, agents, cards, products/invoices/credits, wallets, hand-offs, typing, metrics, identity, mandates, apps). `client.actFor(principalId, {mandateId?})` (`AskedResult`, `isAsked`) and `client.mandates` -- see **Acting for someone**, above. `client.apps` (`AppStateConflictError`) -- see **Apps in chats**, below. |
 | `crypto.ts` | `decrypt`, `encryptFor`, `generateKeypair`, `encryptWalletPayload`, `decryptAttachment` | PGP message crypto, wallet-payload crypto, attachment decryption. |
 | `identities.ts` | `createIdentityStore(path?)` | Registry of every agent identity one process hosts (a primary one + any it spawns), persisted to disk so restarts don't orphan spawned agents. `store.reassignId(from, to)` moves one to the id salt-api now uses for it. |
 | `reconcile.ts` | `reconcileIdentityIds(store, client, logger?)` | Asks salt-api (`client.whoAmI`) which agent each stored api key belongs to and re-keys any identity registered under a stale id. Run at boot; the webhook server also runs it when a signing-key lookup misses. |

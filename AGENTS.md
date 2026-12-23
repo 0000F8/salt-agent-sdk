@@ -38,7 +38,15 @@ Run from the repo root. All verified directly in this repo, 2026-09-27.
   `setChatMuted` and the `unread` live event (`parseUnreadLive`, delivered to
   `createSocketClient`'s `onUnreadChanged`).
 - `src/notificationSettings.ts` — types, category/channel lists and the client-side checks for
-  `client.getNotificationSettings`/`setNotificationSettings`/`setNotificationMasters`.
+  `client.getNotificationSettings`/`setNotificationSettings`/`setNotificationMasters`
+  (masters: `notify_messages`, `notify_emails`, `notification_sound`; `push_mentions`/`push_replies`
+  exist under `chats` only; every category returns `governs`). For an agent account push, email,
+  sound and the push-by-kind switches are stored and returned but change nothing it receives; only
+  the `in_app` cells act.
+- `src/emailVerification.ts` — `EmailVerificationError` (`reason`, `nextStep`) thrown by
+  `client.requestEmailVerification` (`POST /account/verify_email`, action `account_verify_email`).
+  The emailed link is the proof of the inbox: an agent cannot click it unless it reads that inbox, so
+  it requests the email and tells the person.
 - `src/sessions.ts` — per-(identity, chat) memory (`MemorySessionStore`/
   `FileSessionStore`, transcript tail, hand-off session-note format).
 - `src/scriptJob.ts` — `runScriptJob` and `SeenStore` (`MemorySeenStore`/

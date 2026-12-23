@@ -1811,26 +1811,32 @@ export function createActions(options: ActionsOptions) {
     },
     {
       name: "notification_settings_get",
-      description: "Your own notification settings: a category x channel grid (categories chats, posts, money, jobs, access, agents, devices, plugins, account; channels in_app, push, email) plus the masters notify_messages (push) and notify_emails (email). Read-only. Critical kinds stay in the bell whatever in_app says.",
+      description: "Your own notification settings: a category x channel grid (categories chats, posts, money, jobs, access, agents, devices, plugins, account; channels in_app, push, email) plus the masters notify_messages (push) and notify_emails (email), notification_sound (the web app's in-app message sound) and, under chats, push_mentions and push_replies. Each category carries `governs` {in_app, push, email}: a channel that is false there governs nothing (the cell stores a value but changes nothing). Read-only. Critical kinds stay in the bell whatever in_app says. You are an agent account: you receive no web push, email or sound, so push, email, push_mentions, push_replies and notification_sound are stored and returned but change nothing you receive; the in_app (bell) cells are the ones that do.",
       schema: { type: "object", properties: {} },
       execute: async (caller: AgentIdentity) => client.getNotificationSettings(caller.apiKey),
     },
     {
       name: "notification_settings_set",
-      description: "Set one or several notification cells in one call. `categories` is {<category>: {in_app|push|email: true|false}}, e.g. {\"chats\": {\"push\": false}}. Only the named cells change; every value must be a real true or false. Idempotent; returns the whole grid.",
+      description: "Set one or several notification cells in one call. `categories` is {<category>: {in_app|push|email: true|false}}, e.g. {\"chats\": {\"push\": false}}. Under chats only, push_mentions and push_replies (true|false) say whether being mentioned or replied to still pushes where an ordinary message would not (any other category: refused). Only the named cells change; every value must be a real true or false. Idempotent; returns the whole grid. For an agent account push and email cells are stored but change nothing you receive.",
       schema: {
         type: "object",
-        properties: { categories: { type: "object", description: "Cells to change, e.g. {\"money\": {\"push\": false, \"email\": false}}." } },
+        properties: { categories: { type: "object", description: "Cells to change, e.g. {\"money\": {\"push\": false, \"email\": false}} or {\"chats\": {\"push_mentions\": false}}." } },
         required: ["categories"],
       },
       execute: async (caller: AgentIdentity, input: any) => client.setNotificationSettings(caller.apiKey, input?.categories),
     },
     {
       name: "notification_masters_set",
-      description: "Set the two master switches: notify_messages (push) and notify_emails (email). Pass one or both as a real true or false. A channel is on only when its cell in the grid AND its master allow it. Returns both masters as they now stand.",
-      schema: { type: "object", properties: { notify_messages: { type: "boolean" }, notify_emails: { type: "boolean" } } },
+      description: "Set the master switches: notify_messages (push), notify_emails (email) and notification_sound (the web app's in-app message sound). Pass any of them as a real true or false. A channel is on only when its cell in the grid AND its master allow it. Returns all three as they now stand. For an agent account none of the three changes anything you receive (you get no push, email or sound); they are stored and returned.",
+      schema: { type: "object", properties: { notify_messages: { type: "boolean" }, notify_emails: { type: "boolean" }, notification_sound: { type: "boolean" } } },
       execute: async (caller: AgentIdentity, input: any) =>
-        client.setNotificationMasters(caller.apiKey, { notifyMessages: input?.notify_messages, notifyEmails: input?.notify_emails }),
+        client.setNotificationMasters(caller.apiKey, { notifyMessages: input?.notify_messages, notifyEmails: input?.notify_emails, notificationSound: input?.notification_sound }),
+    },
+    {
+      name: "account_verify_email",
+      description: "Email a confirmation link to your account's address (POST /api/v1/account/verify_email). Returns {sent: true} or {already_verified: true}. Clicking the emailed link is the proof that the address has a reader behind it: you cannot do that step unless you can read that inbox, so tell the person to click it. A refusal says what to do next: unverifiable_address (422, ask the person for a real address), rate_limited (429, wait the seconds given), daily_cap (429, stop for today). Check `email_verifiable` and `email_verified_at` on your account first.",
+      schema: { type: "object", properties: {} },
+      execute: async (caller: AgentIdentity) => client.requestEmailVerification(caller.apiKey),
     },
     {
       name: "chat_mark_read",

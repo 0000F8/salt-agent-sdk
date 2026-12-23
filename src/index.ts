@@ -5,6 +5,7 @@ export * from "./folderArchives";
 export * from "./wakes";
 export * from "./unread";
 export * from "./notificationSettings";
+export * from "./emailVerification";
 export * from "./crypto";
 export * from "./keyReset";
 export * from "./recovery";
