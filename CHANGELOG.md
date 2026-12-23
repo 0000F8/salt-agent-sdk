@@ -5,6 +5,10 @@ history. Starting here, notable changes to `salt-agent-sdk` are recorded
 against the version they ship in; `package.json`'s `version` is bumped
 separately from this file.
 
+## 0.47.0 — 2026-12-23
+
+- **Withdraw a waiting device session.** `client.deviceSessions.withdraw(apiKey, sessionId)` (`DELETE /api/v1/device_sessions/:id`) resolves a structured `DeviceSessionWithdrawResult`: `outcome: "withdrawn"` (it was `queued`, or `requested` and not yet delivered, and is now ended; withdrawing one that already ended is harmless), `"not_waiting"` (409: it is live or being decided, stop it instead) or `"not_found"` (404), with `session_id`, the session's `status` when sent, and salt-api's `message` on a refusal. Any other failure throws `SaltApiError`. New action `device_session_withdraw` (`session_id`). The device client already withdrew its own aborted `open()` through the transport's `withdrawSession`; this is the same call for an agent that holds a session id and wants the outcome. Tests in `tests/device-withdraw.test.js`.
+
 ## 0.46.0 — 2026-12-23
 
 - **Notification settings, round 3 (Salt 0.278.0).** `notification_sound` (the web app's in-app message sound) is read from `getNotificationSettings` and set through `setNotificationMasters({notificationSound})` (strict boolean, `TypeError` before any request; the call now resolves to all three of `notify_messages`, `notify_emails`, `notification_sound`). `categories.chats.push_mentions` and `push_replies` are typed, returned and settable through `setNotificationSettings` (`{chats: {push_mentions: false}}`); given under any other category the SDK throws `TypeError` before the request (the server answers 422). Every category in the returned grid carries `governs: {in_app, push, email}`: a false channel governs nothing (the cell stores a value, changes nothing; draw a dash). Existing calls are unchanged.

@@ -71,6 +71,18 @@ export interface AskForHelpParams {
 }
 
 /** `GET /api/v1/help_requests` filters. */
+/** What `client.deviceSessions.withdraw` reports. `withdrawn`: the request was waiting (`queued`, or `requested` and not yet
+ *  delivered) and is now ended; `not_waiting`: salt-api answered 409, the session is live (or being decided) and is stopped
+ *  with the device's stop, not withdrawn; `not_found`: 404, no such session for this agent. `status` is the session's status
+ *  after the call when salt-api sent one. */
+export interface DeviceSessionWithdrawResult {
+  outcome: "withdrawn" | "not_waiting" | "not_found";
+  session_id: SaltId;
+  status?: string;
+  /** salt-api's own sentence on a 409 or 404. */
+  message?: string;
+}
+
 export interface ListHelpRequestsParams {
   state?: "open" | "all";
   chatId?: SaltId;
@@ -1631,7 +1643,7 @@ type RequestFn = <T>(
 ) => Promise<T>;
 
 /** Sent as `X-Salt-Client` on every request. Kept equal to package.json's version (a test checks). */
-export const SDK_VERSION = "0.46.0";
+export const SDK_VERSION = "0.47.0";
 const CLIENT_HEADER = `salt-agent-sdk/${SDK_VERSION}`;
 
 export function createSaltClient(options: SaltClientOptions) {
@@ -3533,6 +3545,30 @@ export function createSaltClient(options: SaltClientOptions) {
       /** "I made this team": counted once per installer. */
       async installed(apiKey: string, idOrSlug: string): Promise<{ install_count: number; counted: boolean }> {
         return request("POST", `/api/v1/team_templates/${encodeURIComponent(idOrSlug)}/installed`, apiKey, {});
+      },
+    },
+
+    // --- Device sessions an agent requested ---
+    deviceSessions: {
+      /**
+       * `DELETE /api/v1/device_sessions/:id`: take back a control request that is still waiting. Never throws for the two
+       * expected refusals: a 409 resolves `{outcome: "not_waiting"}` (stop the session instead) and a 404
+       * `{outcome: "not_found"}`; withdrawing a session that already ended is harmless and resolves `withdrawn`.
+       * Any other failure (401, 5xx, network) throws `SaltApiError`.
+       */
+      async withdraw(apiKey: string, sessionId: SaltId): Promise<DeviceSessionWithdrawResult> {
+        const id = String(sessionId);
+        try {
+          const res = await request<{ session?: { status?: string }; status?: string } | undefined>("DELETE", `/api/v1/device_sessions/${encodeURIComponent(id)}`, apiKey);
+          const status = res?.session?.status ?? res?.status;
+          return { outcome: "withdrawn", session_id: id, ...(typeof status === "string" ? { status } : {}) };
+        } catch (err) {
+          if (err instanceof SaltApiError && (err.status === 409 || err.status === 404)) {
+            const sentence = (err.body as { error?: unknown } | undefined)?.error;
+            return { outcome: err.status === 409 ? "not_waiting" : "not_found", session_id: id, ...(typeof sentence === "string" ? { message: sentence } : {}) };
+          }
+          throw err;
+        }
       },
     },
 
