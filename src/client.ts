@@ -1929,14 +1929,14 @@ export function createSaltClient(options: SaltClientOptions) {
     },
 
     /** `POST /api/v1/account/verify_email`: emails a confirmation link to the account's address. Resolves to `{sent: true}` or
-     *  `{already_verified: true, ...}`. A 422 (address nobody reads) or 429 (one a minute, daily cap) throws `EmailVerificationError`, a
+     *  `{already_verified: true, ...}`. A 422 (address nobody reads), 409 (an email change is pending) or 429 (one a minute, daily cap) throws `EmailVerificationError`, a
      *  `SaltApiError` whose `reason` and `nextStep` say what to do. Clicking the emailed link is the proof of the inbox and is by design
      *  not something an agent can do without reading that inbox; an agent without a mailbox calls this only to hand the person the step. */
     async requestEmailVerification(apiKey: string): Promise<EmailVerificationResult> {
       try {
         return await request<EmailVerificationResult>("POST", "/api/v1/account/verify_email", apiKey, {});
       } catch (err) {
-        if (err instanceof SaltApiError && (err.status === 422 || err.status === 429)) throw EmailVerificationError.from(err);
+        if (err instanceof SaltApiError && (err.status === 422 || err.status === 429 || err.status === 409)) throw EmailVerificationError.from(err);
         throw err;
       }
     },
