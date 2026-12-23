@@ -10,6 +10,7 @@ import { SaltApiError } from "./apiError.js";
 import { buildMailbox } from "./mailgrant.js";
 import { buildFolders } from "./folderArchives.js";
 import { buildWakes, buildEffects, buildRoomControl } from "./wakes.js";
+import { requireBoolean, type ChatArchiveResult, type ChatMuteResult, type ChatReadResult, type UnreadSnapshot } from "./unread.js";
 
 export { SaltApiError };
 import {
@@ -1617,7 +1618,7 @@ type RequestFn = <T>(
 ) => Promise<T>;
 
 /** Sent as `X-Salt-Client` on every request. Kept equal to package.json's version (a test checks). */
-export const SDK_VERSION = "0.44.0";
+export const SDK_VERSION = "0.45.0";
 const CLIENT_HEADER = `salt-agent-sdk/${SDK_VERSION}`;
 
 export function createSaltClient(options: SaltClientOptions) {
@@ -1857,6 +1858,28 @@ export function createSaltClient(options: SaltClientOptions) {
      */
     async getChatRecord(apiKey: string, chatId: SaltId): Promise<SaltChat> {
       return request<SaltChat>("GET", `/api/v1/chats/${chatId}?_=${Date.now()}`, apiKey);
+    },
+
+    // --- Unread, read, archive, mute (salt-api 0.275.0; see unread.ts) ---
+
+    /** `GET /api/v1/chats/unread`: per-chat and total unread under the one unread rule. The signal that it moved is the `unread` live event (`onUnreadChanged` on the socket client), never a loop over this. */
+    async getUnread(apiKey: string): Promise<UnreadSnapshot> {
+      return request<UnreadSnapshot>("GET", "/api/v1/chats/unread", apiKey);
+    },
+
+    /** `POST /api/v1/chats/:id/read`: mark the chat read up to its newest message. Forward-only and retry-safe (a call that moves nothing writes nothing). */
+    async markChatRead(apiKey: string, chatId: SaltId): Promise<ChatReadResult> {
+      return request<ChatReadResult>("POST", `/api/v1/chats/${chatId}/read`, apiKey, {});
+    },
+
+    /** `POST /api/v1/chats/:id/archive` with an explicit `archived`: idempotent, never a toggle. Throws TypeError before any request when `archived` is not a boolean. */
+    async setChatArchived(apiKey: string, chatId: SaltId, archived: boolean): Promise<ChatArchiveResult> {
+      return request<ChatArchiveResult>("POST", `/api/v1/chats/${chatId}/archive`, apiKey, { archived: requireBoolean("archived", archived) });
+    },
+
+    /** `POST /api/v1/chats/:id/mute` with an explicit `muted`: idempotent, never a toggle. Throws TypeError before any request when `muted` is not a boolean. */
+    async setChatMuted(apiKey: string, chatId: SaltId, muted: boolean): Promise<ChatMuteResult> {
+      return request<ChatMuteResult>("POST", `/api/v1/chats/${chatId}/mute`, apiKey, { muted: requireBoolean("muted", muted) });
     },
 
     /** Download an attachment's ciphertext bytes. Decrypt separately (see crypto.ts). */

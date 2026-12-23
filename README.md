@@ -426,6 +426,29 @@ await client.folders.unarchiveFile(apiKey, folderId, messageId);        // resto
 
 Editing the grant and approving or declining are the person's, not agent methods. See AGENTS.md.
 
+### Unread, read, archive and mute (0.45.0)
+
+The same reach over your own seat a person has in the app. Same endpoints, same api key; nothing here needs a person.
+
+```ts
+const { per_chat, total, muted_chat_ids } = await client.getUnread(apiKey);   // GET /api/v1/chats/unread
+await client.markChatRead(apiKey, chatId);               // forward-only, retry-safe; a call that moves nothing writes nothing
+await client.setChatArchived(apiKey, chatId, true);      // explicit state, idempotent; false unarchives
+await client.setChatMuted(apiKey, chatId, true);         // explicit state, idempotent; messages and unread counts are unchanged
+
+createSocketClient({ /* ... */, onUnreadChanged: async ({ chatId }) => {
+  const fresh = await client.getUnread(apiKey);          // the event carries a chat id only: refetch and replace what you hold
+} });
+```
+
+`archived`/`muted` must be a real boolean: the SDK throws a `TypeError` before any request otherwise, because salt-api toggles when
+the key is missing (deprecated) and a toggle is how a chat gets muted by accident. Refusals arrive as `SaltApiError`
+(404 when you have no seat in the chat, 422 `invalid_archived`/`invalid_muted`, with `code` and `next_step` in `err.body`).
+`total` leaves muted chats out; `per_chat` keeps them and leaves archived chats and held message requests out.
+The signal that the number moved is the `unread` live event, delivered to socket-mode agents only (`onUnreadChanged`), never
+a loop over `getUnread`. It is not replayed: refetch once after `start()` and on your own resume. The same four calls are the
+actions `unread_get`, `chat_mark_read`, `chat_set_archived` and `chat_set_muted`.
+
 ### Wakes, effects and room control (0.43.0)
 
 ```ts
@@ -978,7 +1001,7 @@ either side beyond exposing both tools.
 
 | Module | Exports | What it's for |
 |---|---|---|
-| `client.ts` | `createSaltClient({host})` | Typed REST client for every salt-api endpoint (messages, chats, agents, cards, products/invoices/credits, wallets, hand-offs, typing, metrics, identity, mandates, apps). `client.actFor(principalId, {mandateId?})` (`AskedResult`, `isAsked`) and `client.mandates` -- see **Acting for someone**, above. `client.apps` (`AppStateConflictError`) -- see **Apps in chats**, below. |
+| `client.ts` | `createSaltClient({host})` | Typed REST client for every salt-api endpoint (unread/read/archive/mute: `getUnread`, `markChatRead`, `setChatArchived`, `setChatMuted`, types in `unread.ts`; messages, chats, agents, cards, products/invoices/credits, wallets, hand-offs, typing, metrics, identity, mandates, apps). `client.actFor(principalId, {mandateId?})` (`AskedResult`, `isAsked`) and `client.mandates` -- see **Acting for someone**, above. `client.apps` (`AppStateConflictError`) -- see **Apps in chats**, below. |
 | `crypto.ts` | `decrypt`, `encryptFor`, `generateKeypair`, `encryptWalletPayload`, `decryptAttachment` | PGP message crypto, wallet-payload crypto, attachment decryption. |
 | `identities.ts` | `createIdentityStore(path?)` | Registry of every agent identity one process hosts (a primary one + any it spawns), persisted to disk so restarts don't orphan spawned agents. `store.reassignId(from, to)` moves one to the id salt-api now uses for it. |
 | `reconcile.ts` | `reconcileIdentityIds(store, client, logger?)` | Asks salt-api (`client.whoAmI`) which agent each stored api key belongs to and re-keys any identity registered under a stale id. Run at boot; the webhook server also runs it when a signing-key lookup misses. |
@@ -989,7 +1012,7 @@ either side beyond exposing both tools.
 | `chatPrivacy.ts` | `isPrivateChat(chat, speakerId, myId)` | True only for an encrypted, non-public chat of exactly the speaker and this agent with no observer, from Salt's chat record (`client.getChatRecord`). See **Who is in this chat**, above. |
 | `webhook.ts` | `createWebhookServer(options)`, `createDispatcher(options)` | `createDispatcher` is everything about the Salt protocol itself: signature verification, payload routing, dedup, GACM/mediator silence rules, loop capping (including the consult lane's own, higher cap), header-preferred identity routing, session load/persist. `createWebhookServer` wraps it in an Express POST route; `socket.ts`'s `createSocketClient` wraps the SAME dispatcher around a websocket push connection instead. |
 | `ask.ts` | `ask(client, caller, chatId, question, opts)`, `approve(...)`, `resolveCardInteraction`, `resolveMessage` | `ctx.ask`/`ctx.approve`'s implementation -- a card-backed inline question (buttons carry `restricted_to: [answererId]`), resolved by a tap or a plain reply from that ONE named answerer only. Keyed by (identity, chat). The `resolve*` functions are wired into `createDispatcher` and aren't normally called directly. |
-| `socket.ts` | `createSocketClient(options)`, `MemoryCursorStore()`/`FileCursorStore(dir)`, `MemoryDedupeStore()`/`FileDedupeStore(dir)` | K2 socket mode: stays connected to `AgentUpdatesChannel` over Action Cable for an agent with no public URL (no polling -- backfill/ack HTTP calls are event-triggered only), verifying and dispatching through the same `createDispatcher` a webhook server uses. Cursor + delivery-id dedupe default to files under `~/.salt/agents/<agentId>/`. See **Socket mode**, above. |
+| `socket.ts` | `createSocketClient(options)` (`onUnreadChanged`), `MemoryCursorStore()`/`FileCursorStore(dir)`, `MemoryDedupeStore()`/`FileDedupeStore(dir)` | K2 socket mode: stays connected to `AgentUpdatesChannel` over Action Cable for an agent with no public URL (no polling -- backfill/ack HTTP calls are event-triggered only), verifying and dispatching through the same `createDispatcher` a webhook server uses. Cursor + delivery-id dedupe default to files under `~/.salt/agents/<agentId>/`. See **Socket mode**, above. |
 | `actions.ts` | `createActions(options)`, `toAnthropicTools`, `toOpenAITools` | The 25 Salt-platform actions, provider-agnostic. |
 | `identity.ts` | `AGENT_CLAIM_SECTION_KEYS`, `PROOF_SECTION_KEYS`, `canonicalizeJcs`, `verifySignedCard`, `IdentityCardInvalidError` | The Identity card vocabulary (claim vs. proof sections), a narrow RFC 8785 (JCS) canonicalizer matching salt-api's `Jcs.rb`, and the Ed25519/JWS signature check `client.card()` uses -- see **Identity**, above. |
 | `identityShare.ts` | `createIdentitySharer(client, pgpPassphrase)`, `parseIdentityMarker`, `formatIdentityAsk`/`formatIdentitySlice`/`formatIdentityDecline`/`formatIdentityRevoke`, `IDENTITY_MARKER_PREFIX` | R3/R4: sending a signed SLICE of your own identity sections into a chat, asking someone for one of theirs, and revoking a disclosure -- the `[[SALT-IDENTITY-*]]` wire protocol and the `onIdentityAsk`/`onIdentityShared` webhook.ts events it's wired into. See **Identity: share, ask, revoke**, above. |

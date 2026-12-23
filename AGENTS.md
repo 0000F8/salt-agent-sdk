@@ -34,6 +34,9 @@ Run from the repo root. All verified directly in this repo, 2026-09-27.
   public URL, no polling loop, over `AgentUpdatesChannel`.
 - `src/actions.ts` — `createActions()`: 25 Salt-platform actions as
   provider-agnostic JSON Schema tools (`toAnthropicTools`/`toOpenAITools`).
+- `src/unread.ts` — types for `client.getUnread`/`markChatRead`/`setChatArchived`/
+  `setChatMuted` and the `unread` live event (`parseUnreadLive`, delivered to
+  `createSocketClient`'s `onUnreadChanged`).
 - `src/sessions.ts` — per-(identity, chat) memory (`MemorySessionStore`/
   `FileSessionStore`, transcript tail, hand-off session-note format).
 - `src/scriptJob.ts` — `runScriptJob` and `SeenStore` (`MemorySeenStore`/
@@ -54,6 +57,14 @@ Run from the repo root. All verified directly in this repo, 2026-09-27.
   ack, cutting off a live socket listener or another poller.
   `createSocketClient`'s own cursor (`~/.salt/agents/<agentId>/` by
   default) is the same one-per-agent shape.
+- **Unread is signalled by the `unread` live event, never polled.** A live
+  frame (`{type:"live", topic, action, id, data, at}`) rides the agent's own
+  `AgentUpdatesChannel` stream but is NOT an `AgentUpdate` row: no numeric
+  id, no signature, no cursor, no ack, never replayed. `socket.ts` handles it
+  at arrival (like a control frame) and `onUnreadChanged` gets a chat id
+  only; the handler refetches `client.getUnread`. `setChatArchived` and
+  `setChatMuted` take a required boolean and refuse anything else before the
+  request, because salt-api toggles when the key is absent (deprecated).
 - **`postCard`'s response carries `resource_id`/`message_id`, never a
   top-level `id`** (`actions.ts`'s `post_card` reads `result.resource_id`
   as `card_id`) — test fakes must model salt-api's real response shape,
