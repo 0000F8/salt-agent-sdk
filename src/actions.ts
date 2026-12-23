@@ -994,6 +994,19 @@ export function createActions(options: ActionsOptions) {
     return { closed: true, help_request_id: id, status: hr?.status ?? status };
   }
 
+  async function deviceSessionWithdrawAction(caller: AgentIdentity, input: { session_id?: unknown }) {
+    const id = typeof input.session_id === "string" ? input.session_id.trim() : "";
+    if (!id) throw new Error("session_id is required: the id of the device session you requested.");
+    const r = await client.deviceSessions.withdraw(caller.apiKey, id);
+    const note =
+      r.outcome === "withdrawn"
+        ? "The request is ended; the computer is no longer asked and the queue moves on."
+        : r.outcome === "not_waiting"
+          ? "It is not waiting any more (the person answered or it is live), so it cannot be withdrawn. If you hold it and are finished, end it with the device client's stop."
+          : "No device session with that id is yours. Check the id.";
+    return { ...r, note };
+  }
+
   // --- show_screen (the screen card) --------------------------------------
 
   async function showScreenAction(
@@ -1527,6 +1540,18 @@ export function createActions(options: ActionsOptions) {
         required: ["help_request_id"],
       },
       execute: closeHelpRequestAction,
+    },
+    {
+      name: "device_session_withdraw",
+      description:
+        "Take back a request for control of a person's computer that is still waiting: queued behind another agent, or asked and not yet delivered or answered. " +
+        "Answers outcome `withdrawn`, `not_waiting` (409: it is live or being decided; stop it instead) or `not_found`. Ending a session that is working is not this; use the device client's stop.",
+      schema: {
+        type: "object",
+        properties: { session_id: { type: "string", description: "The device session id you were given when you asked for control." } },
+        required: ["session_id"],
+      },
+      execute: deviceSessionWithdrawAction,
     },
     {
       name: "show_screen",
