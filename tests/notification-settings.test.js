@@ -214,3 +214,24 @@ test("actions: notification_masters_set maps notification_sound, account_verify_
     ["verify", "ak"],
   ]);
 });
+
+test("requestEmailVerification branches on the server's code, and falls back to Retry-After on an older server", async () => {
+  const run = async (status, body, headers = {}) => {
+    const res = { ...jsonResponse(status, body), headers: { get: (n) => headers[n.toLowerCase()] ?? null } };
+    const client = sdk.createSaltClient({ host: "https://salt.test", fetchImpl: recordingFetch(() => res) });
+    return client.requestEmailVerification("k").then(() => assert.fail("should refuse"), (e) => e);
+  };
+  const soon = await run(429, { error: "Too soon.", code: "resend_too_soon", retry_after: 37 });
+  assert.strictEqual(soon.reason, "rate_limited");
+  assert.strictEqual(soon.retryAfterSeconds, 37);
+  assert.match(soon.nextStep, /37 seconds/);
+  assert.match(soon.message, /Next: One confirmation email a minute/);
+  // code wins over a missing Retry-After header
+  assert.strictEqual((await run(429, { error: "x", code: "resend_too_soon" })).reason, "rate_limited");
+  // code wins over a Retry-After header that would otherwise read as a minute limit
+  assert.strictEqual((await run(429, { error: "x", code: "daily_cap" }, { "retry-after": "60" })).reason, "daily_cap");
+  assert.strictEqual((await run(422, { error: "x", code: "unverifiable_address" })).reason, "unverifiable_address");
+  // older server, no code: header heuristic
+  assert.strictEqual((await run(429, { error: "x" }, { "retry-after": "20" })).reason, "rate_limited");
+  assert.strictEqual((await run(429, { error: "x" })).reason, "daily_cap");
+});
