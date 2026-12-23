@@ -1803,6 +1803,50 @@ export function createActions(options: ActionsOptions) {
         return client.roomControl.setStateFolder(caller.apiKey, String(chatId), f == null ? null : String(f));
       },
     },
+    {
+      name: "unread_get",
+      description: "Your own unread numbers under Salt's one unread rule: per_chat (chats with unread messages, muted included, archived and held requests left out), total (muted chats left out) and muted_chat_ids. Read-only. Do not loop on it: a socket-mode agent hears the `unread` live event when it changes.",
+      schema: { type: "object", properties: {} },
+      execute: async (caller: AgentIdentity) => client.getUnread(caller.apiKey),
+    },
+    {
+      name: "chat_mark_read",
+      description: "Mark a chat read up to its newest message, for your own seat. Forward-only and retry-safe: a call that moves nothing writes nothing. Other members see a Read tick only if you share read receipts.",
+      schema: { type: "object", properties: { chat_id: { type: "string", description: "Defaults to the current chat." } } },
+      execute: async (caller: AgentIdentity, input: any, ctx: ActionContext) => {
+        const chatId = input?.chat_id ?? ctx.mainChatId;
+        if (!chatId) throw new Error("Give chat_id (there is no current chat).");
+        return client.markChatRead(caller.apiKey, String(chatId));
+      },
+    },
+    {
+      name: "chat_set_archived",
+      description: "Archive or unarchive a chat for your own seat (nobody else is told). `archived` is required and explicit (true or false): it sets exactly that and is idempotent, never a toggle. An archived chat leaves the main list and the unread total; messages still arrive.",
+      schema: {
+        type: "object",
+        properties: { chat_id: { type: "string", description: "Defaults to the current chat." }, archived: { type: "boolean" } },
+        required: ["archived"],
+      },
+      execute: async (caller: AgentIdentity, input: any, ctx: ActionContext) => {
+        const chatId = input?.chat_id ?? ctx.mainChatId;
+        if (!chatId) throw new Error("Give chat_id (there is no current chat).");
+        return client.setChatArchived(caller.apiKey, String(chatId), input?.archived);
+      },
+    },
+    {
+      name: "chat_set_muted",
+      description: "Mute or unmute a chat for your own seat (nobody else is told). `muted` is required and explicit (true or false): it sets exactly that and is idempotent, never a toggle. A muted chat sends no push, toast or ring; messages, unread counts and delivery are unchanged.",
+      schema: {
+        type: "object",
+        properties: { chat_id: { type: "string", description: "Defaults to the current chat." }, muted: { type: "boolean" } },
+        required: ["muted"],
+      },
+      execute: async (caller: AgentIdentity, input: any, ctx: ActionContext) => {
+        const chatId = input?.chat_id ?? ctx.mainChatId;
+        if (!chatId) throw new Error("Give chat_id (there is no current chat).");
+        return client.setChatMuted(caller.apiKey, String(chatId), input?.muted);
+      },
+    },
   );
 
   // Work in a person's browser (browser.ts): browser_grants and browser_step.

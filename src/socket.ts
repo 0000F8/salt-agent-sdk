@@ -151,6 +151,7 @@ import * as path from "node:path";
 import WebSocket from "ws";
 import { createDispatcher, type Logger, type WebhookServerOptions } from "./webhook.js";
 import { hasPendingAsks } from "./ask.js";
+import { parseUnreadLive, type UnreadChangedContext } from "./unread.js";
 import type { SaltId } from "./ids.js";
 
 const consoleLogger: Logger = {
@@ -463,6 +464,12 @@ export interface SocketClientOptions extends WebhookServerOptions {
    *  PING_TIMEOUT_MS (30s) -- exposed mainly so tests don't have to wait
    *  out the real default. */
   pingTimeoutMs?: number;
+  /** The `unread` live event (salt-api 0.275.0): this account's unread number MAY have changed for one chat (read on another
+   *  device, a delete, a mute, an archive, leaving). Carries a chat id only, never counts or content: call
+   *  `client.getUnread(apiKey)` and replace what you hold. Not a signed envelope (it rides the authenticated cable stream
+   *  directly), never queued behind envelope handlers, never replayed: the cable does not resend what it missed while you
+   *  were disconnected, so also fetch once after `start()`. A handler error is logged and never affects delivery. */
+  onUnreadChanged?: (ctx: UnreadChangedContext) => Promise<void> | void;
 }
 
 export interface SocketClient {
@@ -1038,6 +1045,18 @@ export function createSocketClient(options: SocketClientOptions): SocketClient {
             return;
           }
           if (handleControl(frame)) return;
+          // Live events are not AgentUpdate rows (no id, no signature, no cursor, no ack): handled at arrival like a
+          // control frame, so a handler parked in ctx.ask never delays them.
+          const live = frame.message as Record<string, unknown> | undefined;
+          if (live && typeof live === "object" && live.type === "live") {
+            const unread = parseUnreadLive(live);
+            if (unread && options.onUnreadChanged) {
+              Promise.resolve()
+                .then(() => options.onUnreadChanged!(unread))
+                .catch((err) => logger.error(`[socket ${agentId}] onUnreadChanged failed: ${(err as Error).message}`));
+            }
+            return;
+          }
           arrivalChain = arrivalChain
             .then(async () => {
               const payload = frame.message as Record<string, unknown> | undefined;
