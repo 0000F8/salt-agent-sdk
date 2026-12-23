@@ -1834,7 +1834,7 @@ export function createActions(options: ActionsOptions) {
     },
     {
       name: "chat_mark_read",
-      description: "Mark a chat read up to its newest message, for your own seat. Forward-only and retry-safe: a call that moves nothing writes nothing. Other members see a Read tick only if you share read receipts.",
+      description: "Mark a chat read up to its newest message, for your own seat. Forward-only and retry-safe: a call that moves nothing writes nothing and publishes nothing. When it moves, your other sessions hear an `unread` event; other members see a Read tick only if your account shares read receipts (`send_read_receipts`) and the seat is not a held message request.",
       schema: { type: "object", properties: { chat_id: { type: "string", description: "Defaults to the current chat." } } },
       execute: async (caller: AgentIdentity, input: any, ctx: ActionContext) => {
         const chatId = input?.chat_id ?? ctx.mainChatId;
@@ -1844,7 +1844,7 @@ export function createActions(options: ActionsOptions) {
     },
     {
       name: "chat_set_archived",
-      description: "Archive or unarchive a chat for your own seat (nobody else is told). `archived` is required and explicit (true or false): it sets exactly that and is idempotent, never a toggle. An archived chat leaves the main list and the unread total; messages still arrive.",
+      description: "Archive or unarchive a chat for your own seat (nobody else is told). `archived` is required and explicit (true or false): it sets exactly that and is idempotent, never a toggle. An archived chat leaves the main list and the unread snapshot (neither `per_chat` nor `total` counts it) and never sends a push, not even for a mention; messages still arrive and delivery is unchanged. The change publishes an `unread` event.",
       schema: {
         type: "object",
         properties: { chat_id: { type: "string", description: "Defaults to the current chat." }, archived: { type: "boolean" } },
@@ -1858,7 +1858,7 @@ export function createActions(options: ActionsOptions) {
     },
     {
       name: "chat_set_muted",
-      description: "Mute or unmute a chat for your own seat (nobody else is told). `muted` is required and explicit (true or false): it sets exactly that and is idempotent, never a toggle. A muted chat sends no push, toast or ring; messages, unread counts and delivery are unchanged.",
+      description: "Mute or unmute a chat for your own seat (nobody else is told). `muted` is required and explicit (true or false): it sets exactly that and is idempotent, never a toggle. A muted chat sends no push, toast or ring for ordinary messages, and delivery to you (webhook or socket) is unchanged. A mention of you, and the kinds that need you to act (for example a help or approval request addressed to you), still notify you through a mute; an archived chat never notifies. Its messages stay in `per_chat` of the unread snapshot but leave `total`. The change publishes an `unread` event.",
       schema: {
         type: "object",
         properties: { chat_id: { type: "string", description: "Defaults to the current chat." }, muted: { type: "boolean" } },
