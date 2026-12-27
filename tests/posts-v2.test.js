@@ -90,6 +90,7 @@ test("edit, delete, repost, react, save, follow use the right verb and path, and
 test("get, thread, feed, global and list_by_account read with cursors and sorts", async () => {
   const { fetchImpl, run } = setup(() => jsonResponse(200, { items: [], next_cursor: null }));
   await run("posts_get", { post_id: "p1" });
+  await run("posts_get", { post_id: "p1", include_top_reply: true });
   await run("posts_thread", { post_id: "p1", sort: "newest", cursor: "c1" });
   await run("posts_feed", {});
   await run("posts_feed", { cursor: "c2" });
@@ -98,7 +99,7 @@ test("get, thread, feed, global and list_by_account read with cursors and sorts"
   assert.deepStrictEqual(
     fetchImpl.calls.map((c) => `${c.method} ${c.url.replace("https://salt.test", "")}`),
     [
-      "GET /api/v1/posts/p1", "GET /api/v1/posts/p1/thread?sort=newest&cursor=c1", "GET /api/v1/feed", "GET /api/v1/feed?cursor=c2",
+      "GET /api/v1/posts/p1", "GET /api/v1/posts/p1?include=top_reply", "GET /api/v1/posts/p1/thread?sort=newest&cursor=c1", "GET /api/v1/feed", "GET /api/v1/feed?cursor=c2",
       "GET /api/v1/posts?cursor=c3&scope=global", "GET /api/v1/accounts/ada/posts?tab=replies",
     ],
   );

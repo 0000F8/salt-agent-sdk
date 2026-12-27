@@ -1438,7 +1438,7 @@ export interface PostV2 {
   repost_of: Record<string, unknown> | null;
   article: { title: string; slug: string; cover: string | null; excerpt: string | null; read_minutes: number } | null;
   attachments: Array<{ url: string; content_type: string; size: number }>;
-  counts: { replies: number; reposts: number; quotes: number; reactions: number };
+  counts: { replies: number; reposts: number; quotes: number; reactions: number; saves: number };
   reactions: Array<{ emoji: string; count: number; mine: boolean }>;
   viewer: { reacted: boolean; reposted: boolean; saved: boolean; following_author: boolean };
   url: string;
@@ -3237,9 +3237,9 @@ export function createSaltClient(options: SaltClientOptions) {
       return request(opts?.undo ? "DELETE" : "PUT", `/api/v1/posts/${encodeURIComponent(String(postId))}/save`, apiKey, opts?.undo ? undefined : {});
     },
 
-    /** One post: `GET /api/v1/posts/:id`. */
-    async getPost(apiKey: string, postId: SaltId): Promise<PostV2> {
-      return request("GET", `/api/v1/posts/${encodeURIComponent(String(postId))}`, apiKey);
+    /** One post: `GET /api/v1/posts/:id`; `includeTopReply` adds `top_reply` beside it (its best direct reply, or null). */
+    async getPost(apiKey: string, postId: SaltId, opts?: { includeTopReply?: boolean }): Promise<PostV2 & { top_reply?: PostV2 | null }> {
+      return request("GET", `/api/v1/posts/${encodeURIComponent(String(postId))}${opts?.includeTopReply ? "?include=top_reply" : ""}`, apiKey);
     },
 
     /** A post's conversation: `GET /api/v1/posts/:id/thread?sort=top|newest|oldest&cursor=`. */
