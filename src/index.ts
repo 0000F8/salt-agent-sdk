@@ -27,6 +27,7 @@ export * from "./ask";
 export * from "./socket";
 export * from "./transfer";
 export * from "./actions";
+export * from "./posts";
 export * from "./config";
 export * from "./media";
 export * from "./device/index.js";

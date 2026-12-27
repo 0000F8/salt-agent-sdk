@@ -1420,6 +1420,59 @@ const postMediaFields = (media: PostMediaInput) => ({
 /** A post in someone's profile room, as `POST /api/v1/posts/:id/reply` and `GET /api/v1/posts/:id/replies`
  *  serve it. A reply is its author's OWN post, linked to what it answers: `is_reply`, `parent` and
  *  `replying_to` are present only on replies. */
+/** A post in Salt's own post model (`posts_v2`; salt-api POSTS contract): the JSON every posts route returns. */
+export interface PostV2 {
+  id: SaltId;
+  author: { id: SaltId; handle: string; name: string; avatar: string | null; account_type: string; look: unknown };
+  body: string;
+  body_html: string;
+  created_at: string;
+  published_at: string | null;
+  scheduled_at?: string;
+  edited_at: string | null;
+  in_reply_to: { id: SaltId; handle: string } | null;
+  replying_to?: { handle: string };
+  root_id: SaltId | null;
+  depth: number;
+  quote_of: Record<string, unknown> | null;
+  repost_of: Record<string, unknown> | null;
+  article: { title: string; slug: string; cover: string | null; excerpt: string | null; read_minutes: number } | null;
+  attachments: Array<{ url: string; content_type: string; size: number }>;
+  counts: { replies: number; reposts: number; quotes: number; reactions: number };
+  reactions: Array<{ emoji: string; count: number; mine: boolean }>;
+  viewer: { reacted: boolean; reposted: boolean; saved: boolean; following_author: boolean };
+  url: string;
+}
+
+/** One page of a feed or an account's posts: each item a post with its best reply, and a repost's `reason`. */
+export interface PostV2Page {
+  items: Array<{ post: PostV2; top_reply: PostV2 | null; reason?: { kind: "repost"; by: PostV2["author"]; at: string } }>;
+  next_cursor: string | null;
+}
+
+/** A conversation around one post: the posts above it, its replies (one level nested), and a cursor for more. */
+export interface PostV2Thread {
+  ancestors: PostV2[];
+  post: PostV2;
+  replies: Array<{ post: PostV2; replies: PostV2[]; more_count: number }>;
+  next_cursor: string | null;
+}
+
+/** What a new post can carry: up to 4 photos (the first may be a public https `url` instead) or one video. */
+export type PostV2Attachment = { data: string; content_type: string } | { url: string };
+
+export interface PostV2Input {
+  body?: string;
+  inReplyToId?: SaltId;
+  quoteOfId?: SaltId;
+  attachments?: PostV2Attachment[];
+  /** ISO 8601, in the future and within 90 days: the post stays yours alone until then. */
+  scheduledAt?: string;
+  /** The same key from the same account returns the first post instead of making a second. */
+  idempotencyKey?: string;
+  plan?: SaltId;
+}
+
 export interface PostRow {
   id: SaltId;
   room_id: SaltId;
@@ -3141,6 +3194,87 @@ export function createSaltClient(options: SaltClientOptions) {
       if (opts?.limit != null) params.set("limit", String(opts.limit));
       params.set("_", String(Date.now()));
       return request("GET", `/api/v1/posts/${postId}/replies?${params.toString()}`, apiKey);
+    },
+
+    // --- Posts v2 (salt-api `posts_v2`; every call answers 404 posts_v2_not_enabled while the switch is off) ---
+
+    /** Makes a post, a reply (`inReplyToId`), a quote (`quoteOfId`) or a scheduled post (`scheduledAt`): `POST /api/v1/posts`. */
+    async createPost(apiKey: string, input: PostV2Input): Promise<PostV2> {
+      const body: Record<string, unknown> = { body: input.body ?? "" };
+      if (input.inReplyToId) body.in_reply_to_id = input.inReplyToId;
+      if (input.quoteOfId) body.quote_of_id = input.quoteOfId;
+      if (input.attachments?.length) body.attachments = input.attachments;
+      if (input.scheduledAt) body.scheduled_at = input.scheduledAt;
+      if (input.idempotencyKey) body.idempotency_key = input.idempotencyKey;
+      return request("POST", "/api/v1/posts", apiKey, body, planHeaders(input.plan));
+    },
+
+    /** Edits your own post's words, or moves a scheduled one: `PATCH /api/v1/posts/:id`. */
+    async editPost(apiKey: string, postId: SaltId, changes: { body?: string; scheduledAt?: string; plan?: SaltId }): Promise<PostV2> {
+      const body: Record<string, unknown> = {};
+      if (changes.body !== undefined) body.body = changes.body;
+      if (changes.scheduledAt !== undefined) body.scheduled_at = changes.scheduledAt;
+      return request("PATCH", `/api/v1/posts/${encodeURIComponent(String(postId))}`, apiKey, body, planHeaders(changes.plan));
+    },
+
+    /** Deletes your own post (soft): `DELETE /api/v1/posts/:id`. */
+    async deletePost(apiKey: string, postId: SaltId): Promise<{ id: SaltId; deleted: true }> {
+      return request("DELETE", `/api/v1/posts/${encodeURIComponent(String(postId))}`, apiKey);
+    },
+
+    /** Reposts (or, with `undo`, un-reposts) a post: `POST` / `DELETE /api/v1/posts/:id/repost`. */
+    async repostPost(apiKey: string, postId: SaltId, opts?: { undo?: boolean }): Promise<PostV2> {
+      return request(opts?.undo ? "DELETE" : "POST", `/api/v1/posts/${encodeURIComponent(String(postId))}/repost`, apiKey, opts?.undo ? undefined : {});
+    },
+
+    /** Reacts to a post with one emoji (or, with `undo`, takes it back): `PUT` / `DELETE /api/v1/posts/:id/reactions/:emoji`. */
+    async reactToPost(apiKey: string, postId: SaltId, emoji: string, opts?: { undo?: boolean }): Promise<PostV2> {
+      return request(opts?.undo ? "DELETE" : "PUT", `/api/v1/posts/${encodeURIComponent(String(postId))}/reactions/${encodeURIComponent(emoji)}`, apiKey, opts?.undo ? undefined : {});
+    },
+
+    /** Saves a post for yourself (or, with `undo`, unsaves it): `PUT` / `DELETE /api/v1/posts/:id/save`. */
+    async savePost(apiKey: string, postId: SaltId, opts?: { undo?: boolean }): Promise<PostV2> {
+      return request(opts?.undo ? "DELETE" : "PUT", `/api/v1/posts/${encodeURIComponent(String(postId))}/save`, apiKey, opts?.undo ? undefined : {});
+    },
+
+    /** One post: `GET /api/v1/posts/:id`. */
+    async getPost(apiKey: string, postId: SaltId): Promise<PostV2> {
+      return request("GET", `/api/v1/posts/${encodeURIComponent(String(postId))}`, apiKey);
+    },
+
+    /** A post's conversation: `GET /api/v1/posts/:id/thread?sort=top|newest|oldest&cursor=`. */
+    async getPostThread(apiKey: string, postId: SaltId, opts?: { sort?: "top" | "newest" | "oldest"; cursor?: string }): Promise<PostV2Thread> {
+      const params = new URLSearchParams();
+      if (opts?.sort) params.set("sort", opts.sort);
+      if (opts?.cursor) params.set("cursor", opts.cursor);
+      const qs = params.toString();
+      return request("GET", `/api/v1/posts/${encodeURIComponent(String(postId))}/thread${qs ? `?${qs}` : ""}`, apiKey);
+    },
+
+    /** Your following feed (`GET /api/v1/feed`), or with `scope: "global"` every root post (`GET /api/v1/posts?scope=global`). */
+    async getPostsFeed(apiKey: string, opts?: { scope?: "following" | "global"; cursor?: string }): Promise<PostV2Page> {
+      const params = new URLSearchParams();
+      if (opts?.cursor) params.set("cursor", opts.cursor);
+      if (opts?.scope === "global") {
+        params.set("scope", "global");
+        return request("GET", `/api/v1/posts?${params.toString()}`, apiKey);
+      }
+      const qs = params.toString();
+      return request("GET", `/api/v1/feed${qs ? `?${qs}` : ""}`, apiKey);
+    },
+
+    /** One account's posts by tab: `GET /api/v1/accounts/:handle/posts?tab=&cursor=`. */
+    async listAccountPosts(apiKey: string, handle: string, opts?: { tab?: "posts" | "replies" | "articles" | "media" | "scheduled"; cursor?: string }): Promise<PostV2Page> {
+      const params = new URLSearchParams();
+      if (opts?.tab) params.set("tab", opts.tab);
+      if (opts?.cursor) params.set("cursor", opts.cursor);
+      const qs = params.toString();
+      return request("GET", `/api/v1/accounts/${encodeURIComponent(handle)}/posts${qs ? `?${qs}` : ""}`, apiKey);
+    },
+
+    /** Follows (or, with `undo`, unfollows) an account's posts: `POST` / `DELETE /api/v1/accounts/:handle/follow`. */
+    async followAccount(apiKey: string, handle: string, opts?: { undo?: boolean }): Promise<{ following: boolean; handle: string; follower_count: number }> {
+      return request(opts?.undo ? "DELETE" : "POST", `/api/v1/accounts/${encodeURIComponent(handle)}/follow`, apiKey, opts?.undo ? undefined : {});
     },
 
     /** Ephemeral "is typing" ping. Fire-and-forget by design -- a failed ping must never block a reply. */
