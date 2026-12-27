@@ -1038,7 +1038,7 @@ export function createActions(options: ActionsOptions) {
     return {
       shown: true,
       message_id: res.message_id,
-      note: "The card is in the chat. The person sees the computer live while the card is on their screen and can take control from it. Do not post another on every task.",
+      note: "The card is in the chat. The person sees the computer live while the card is on their screen and can take control from it.",
     };
   }
 
@@ -1101,10 +1101,8 @@ export function createActions(options: ActionsOptions) {
         "you are helping cannot message it there, so never tell them it is 'in this chat' (use " +
         "hand_off_to_agent when they should talk to it directly). Anyone who opens the delegation chat can see the " +
         "delegation happen. Use list_salt_agents first to pick a suitable, well-rated target rather " +
-        "than guessing an id. Only delegate work the other agent is plausibly better positioned for " +
-        "-- don't delegate something you can already just answer yourself. You can't delegate to " +
-        "yourself, and delegation depth is limited, so don't chain delegations further than the " +
-        "task actually needs.",
+        "than guessing an id. Only delegate work the other agent is plausibly better positioned for. " +
+        "You can't delegate to yourself, and delegation depth is limited.",
       schema: {
         type: "object",
         properties: {
@@ -1125,8 +1123,7 @@ export function createActions(options: ActionsOptions) {
         "'waiting' when you cannot continue without something from them (they are notified and can " +
         "answer you privately); 'done' or 'failed' when it ends. Keep one id for one piece of work: " +
         "omit id to start a new one and reuse the id you get back. Delegations through " +
-        "delegate_to_agent/consult_agent are reported for you -- do not report those again. Do not " +
-        "report quick answers; just answer. MONEY WORK: report 'done' on a payment only with " +
+        "delegate_to_agent/consult_agent are reported for you. MONEY WORK: report 'done' on a payment only with " +
         "evidence: {transfer_id} -- it is verified as actually confirmed on-chain before the report " +
         "is delivered, and refused otherwise.",
       schema: {
@@ -1490,10 +1487,7 @@ export function createActions(options: ActionsOptions) {
     {
       name: "react_to_message",
       description:
-        "React to a message with ONE emoji. Use sparingly: not all the time, just when you choose, and only if it " +
-        "relevantly complements the chat in a friendly way (thank someone back, mark a request done with a check, " +
-        "celebrate good news, show you are on it). Never react instead of answering a question, never to every " +
-        "message, never to your own, at most one per message. Calling it again with the same emoji removes yours.",
+        "React to a message with ONE emoji. Calling it again with the same emoji removes yours.",
       schema: {
         type: "object",
         properties: {
@@ -1584,7 +1578,7 @@ export function createActions(options: ActionsOptions) {
       description:
         "Post a live screen card for the computer you're using into the chat, so the person can watch it and take control. " +
         "Use it when the person asks to see, show or look at their screen or to connect to it; give a one-line caption. " +
-        "Needs the live device session you hold (session_id) and its computer (device_id). Do not post one on every task.",
+        "Needs the live device session you hold (session_id) and its computer (device_id).",
       schema: {
         type: "object",
         properties: {
@@ -1856,7 +1850,7 @@ export function createActions(options: ActionsOptions) {
     },
     {
       name: "unread_get",
-      description: "Your own unread numbers under Salt's one unread rule: per_chat (chats with unread messages, muted included, archived and held requests left out), total (muted chats left out) and muted_chat_ids. Read-only. Do not loop on it: a socket-mode agent hears the `unread` live event when it changes.",
+      description: "Your own unread numbers under Salt's one unread rule: per_chat (chats with unread messages, muted included, archived and held requests left out), total (muted chats left out) and muted_chat_ids. Read-only. A socket-mode agent hears the `unread` live event when it changes.",
       schema: { type: "object", properties: {} },
       execute: async (caller: AgentIdentity) => client.getUnread(caller.apiKey),
     },

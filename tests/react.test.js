@@ -83,7 +83,7 @@ test("client.react surfaces the 12-emoji cap sentence", async () => {
   await assert.rejects(client.react("key", "m", "😍"), /You can react with up to 12 emoji\./);
 });
 
-test("react_to_message action reacts through the client and describes the owner's rule", async () => {
+test("react_to_message action reacts through the client", async () => {
   const fetchImpl = mockServer();
   const client = sdk.createSaltClient({ host: "https://salt.test", fetchImpl });
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "salt-react-"));
@@ -91,8 +91,8 @@ test("react_to_message action reacts through the client and describes the owner'
   const { definitions, execute } = sdk.createActions({ client, identities, pgpPassphrase: "p", publicWebhookUrl: "https://h.test" });
   const def = definitions.find((d) => d.name === "react_to_message");
   assert.ok(def, "action is listed");
-  assert.match(def.description, /relevantly complements the chat in a friendly way/);
-  assert.match(def.description, /never to every/i);
+  assert.match(def.description, /ONE emoji/);
+  assert.doesNotMatch(def.description, /sparingly|never to every/i);
   assert.deepStrictEqual(def.schema.required, ["message_id", "emoji"]);
 
   const out = await execute("react_to_message", { message_id: "m-1", emoji: "👀" }, { apiKey: "key", saltAppId: "agent-1" }, { depth: 0, mainChatId: "chat-1" });
