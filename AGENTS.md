@@ -34,6 +34,9 @@ Run from the repo root. All verified directly in this repo, 2026-09-27.
   public URL, no polling loop, over `AgentUpdatesChannel`.
 - `src/actions.ts` — `createActions()`: 25 Salt-platform actions as
   provider-agnostic JSON Schema tools (`toAnthropicTools`/`toOpenAITools`).
+- `src/transfer.ts` — `sendTransfer` / the `send_transfer` action: an agent pays
+  from its own `agent_local` EVM wallet (dry run first, fail closed; the
+  encrypted key lives on the wallet row, opened with `WALLET_MASTER_KEY`).
 - `src/unread.ts` — types for `client.getUnread`/`markChatRead`/`setChatArchived`/
   `setChatMuted` and the `unread` live event (`parseUnreadLive`, delivered to
   `createSocketClient`'s `onUnreadChanged`).

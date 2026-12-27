@@ -25,6 +25,7 @@ export * from "./chatPrivacy";
 export * from "./webhook";
 export * from "./ask";
 export * from "./socket";
+export * from "./transfer";
 export * from "./actions";
 export * from "./config";
 export * from "./media";

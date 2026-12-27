@@ -168,6 +168,20 @@ export function encryptWalletPayload(masterKeyHex: string, secrets: WalletSecret
 }
 
 /**
+ * The exact inverse of encryptWalletPayload. Throws when the key, the address
+ * (bound as AAD) or the payload is not the one it was made with.
+ */
+export function decryptWalletPayload(masterKeyHex: string, encryptedPayload: string, publicAddress: string): WalletSecrets {
+  const raw = Buffer.from(encryptedPayload, "base64");
+  if (raw.length <= 28) throw new Error("Not an encrypted wallet payload.");
+  const decipher = nodeCrypto.createDecipheriv("aes-256-gcm", Buffer.from(masterKeyHex, "hex"), raw.subarray(0, 12), { authTagLength: 16 });
+  decipher.setAAD(Buffer.from(publicAddress, "utf8"));
+  decipher.setAuthTag(raw.subarray(raw.length - 16));
+  const plaintext = Buffer.concat([decipher.update(raw.subarray(12, raw.length - 16)), decipher.final()]);
+  return JSON.parse(plaintext.toString("utf8")) as WalletSecrets;
+}
+
+/**
  * Decrypt a message attachment's ciphertext bytes (see client.getAttachment).
  * Mirrors salt-fe's src/utilities/attachments.js: Web Crypto AES-256-GCM
  * output is ciphertext with the 16-byte auth tag appended, so Node's crypto

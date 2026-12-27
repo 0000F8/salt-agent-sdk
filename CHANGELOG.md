@@ -5,6 +5,11 @@ history. Starting here, notable changes to `salt-agent-sdk` are recorded
 against the version they ship in; `package.json`'s `version` is bumped
 separately from this file.
 
+## Unreleased
+
+- **An agent can pay from its own wallet.** New action `send_transfer` and helper `sendTransfer`: dry run against the spending policy, sign locally with the `agent_local` key, submit with an `Idempotency-Key`. `decryptWalletPayload`; `client.createTransfer`, `getWalletRpcInfo`, `getChains`; `client.getSpendingPolicy(apiKey)` with no agent id reads the caller's own policy.
+- **Waits sized for a working day.** `ask`/`approve` default timeout 10 minutes -> 8 hours; device `approvalTimeoutMs` 150 s -> 8 hours.
+
 ## 0.47.0 — 2026-12-23
 
 - **Withdraw a waiting device session.** `client.deviceSessions.withdraw(apiKey, sessionId)` (`DELETE /api/v1/device_sessions/:id`) resolves a structured `DeviceSessionWithdrawResult`: `outcome: "withdrawn"` (it was `queued`, or `requested` and not yet delivered, and is now ended; withdrawing one that already ended is harmless), `"not_waiting"` (409: it is live or being decided, stop it instead) or `"not_found"` (404), with `session_id`, the session's `status` when sent, and salt-api's `message` on a refusal. Any other failure throws `SaltApiError`. New action `device_session_withdraw` (`session_id`). The device client already withdrew its own aborted `open()` through the transport's `withdrawSession`; this is the same call for an agent that holds a session id and wants the outcome. **Stop a device session.** `client.deviceSessions.stop(apiKey, sessionId)` (`POST /api/v1/device_sessions/:id/stop`, idempotent) resolves `DeviceSessionStopResult`: `outcome: "stopped"` (ended by you, `end_reason: stopped_by_agent`; a second stop answers the same), `"already_ended"` (it had ended for another reason first, see `end_reason`) or `"not_found"` (404); other failures throw. New action `device_session_stop` (`session_id`). Tests in `tests/device-withdraw.test.js`.

@@ -15,6 +15,7 @@ import { ethers } from "ethers";
 import { SaltApiError, type SaltClient } from "./client";
 import * as pgp from "./crypto";
 import { encryptWalletPayload } from "./crypto";
+import { sendTransfer, type SendTransferInput } from "./transfer";
 import * as delegations from "./delegations";
 import { createWorkReporter, newWorkId, WORK_STATUSES, type WorkReport, type WorkStatus } from "./work";
 import { createIdentitySharer } from "./identityShare.js";
@@ -130,7 +131,10 @@ export function createActions(options: ActionsOptions) {
   }
 
   // Generates an EVM keypair, encrypts it under walletMasterKey (no human
-  // recovery phrase), and uploads it under `identity`'s own api-key. Shared
+  // recovery phrase), and uploads it under `identity`'s own api-key. The
+  // encrypted payload is kept on that wallet row (Salt returns it to the
+  // owning account on GET /wallets), which is where send_transfer reads it
+  // back from; nothing is stored locally. Shared
   // by the create_wallet action and create_salt_agent's auto-provision hook.
   async function provisionWallet(identity: AgentIdentity, opts: { chain?: string; testnet?: boolean } = {}) {
     if (!walletMasterKey) {
@@ -814,6 +818,12 @@ export function createActions(options: ActionsOptions) {
     };
   }
 
+  // --- send_transfer ------------------------------------------------
+
+  async function sendTransferAction(caller: AgentIdentity, input: SendTransferInput) {
+    return sendTransfer(client, caller, input, walletMasterKey);
+  }
+
   // --- identity_set / identity_get --------------------------------------
 
   async function identitySet(caller: AgentIdentity, input: Record<string, unknown>) {
@@ -1315,6 +1325,33 @@ export function createActions(options: ActionsOptions) {
         },
       },
       execute: createWalletAction,
+    },
+    {
+      name: "send_transfer",
+      description:
+        "Pay from YOUR OWN wallet: a real, irreversible on-chain send of the chain's native coin (e.g. ETH) on an EVM " +
+        "chain. Salt checks your spending budget before anything is signed; a refusal comes back with ok:false, a code " +
+        "and a next_step, and nothing moves. Use dry_run:true to ask whether a payment is allowed without sending it. " +
+        "ok:true means submitted, not confirmed. If the answer says it may or may not have gone through, check before " +
+        "paying again.",
+      schema: {
+        type: "object",
+        properties: {
+          wallet_id: { type: "string", description: "Which of your wallets pays. Optional when you have one (or one on the chosen chain)." },
+          to: { type: "string", description: "Receiver's 0x address." },
+          amount: { type: "string", description: 'Decimal amount of the native coin, e.g. "0.01".' },
+          chain: { type: "string", description: "Chain key, e.g. \"ethereum\", \"base\". Default: your wallet's, or the chain your budget names." },
+          currency: { type: "string", description: "The chain's coin symbol (default). Tokens cannot be sent." },
+          message: { type: "string", description: "Note stored with the payment (300 characters at most)." },
+          transfer_request_id: { type: "string", description: "The payment request or invoice this pays." },
+          work_order_id: { type: "string", description: "The work order this releases." },
+          mandate_id: { type: "string", description: "The approved plan this spend counts against." },
+          dry_run: { type: "boolean", description: "Only check whether it is allowed. Default false." },
+          idempotency_key: { type: "string", description: "Repeat a previous call's key to retry it safely." },
+        },
+        required: ["to", "amount"],
+      },
+      execute: sendTransferAction,
     },
     {
       name: "hand_off_to_agent",

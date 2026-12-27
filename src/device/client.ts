@@ -163,9 +163,9 @@ export interface DeviceClientOptions {
   /** How long a session may sit in `requested` (waiting for the device's local
    *  approval) before open() gives up. Starts only once the device has the request
    *  (`delivered_at` set / `device_session_received`); it does not run while the
-   *  request is `queued` or still undelivered (see `queuedTimeoutMs`). The server
-   *  ends an unanswered, delivered request after 2 minutes with `request_expired`;
-   *  default here is a touch longer so the server's own end reaches us first. */
+   *  request is `queued` or still undelivered (see `queuedTimeoutMs`). Default 8
+   *  hours, the longest the server waits for an approval; a server with a shorter
+   *  window ends the request first (`request_expired`). */
   approvalTimeoutMs?: number;
   /** How long open() waits while the request is `queued` behind another agent or
    *  undelivered (the computer asleep or offline), before giving up. Default 8 hours,
@@ -300,7 +300,7 @@ export function createDeviceClient(
   params: { deviceId: SaltId },
   options: DeviceClientOptions = {}
 ): DeviceClient {
-  const approvalTimeoutMs = options.approvalTimeoutMs ?? 150_000;
+  const approvalTimeoutMs = options.approvalTimeoutMs ?? 8 * 60 * 60 * 1000;
   const queuedTimeoutMs = options.queuedTimeoutMs ?? 8 * 60 * 60 * 1000;
   const commandTimeoutMs = options.commandTimeoutMs ?? 30_000;
   const commandTtlMs = options.commandTtlMs ?? COMMAND_TTL_MS;

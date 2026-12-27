@@ -41,7 +41,7 @@ export interface AskOptions {
    *  `options` is omitted (there'd be no other way to answer), false when
    *  `options` is given (buttons only, unless set explicitly). */
   freeText?: boolean;
-  /** Defaults to 10 minutes -- the person asking may not be looking right now. */
+  /** Defaults to 8 hours, a working day: the person may not be looking right now (Salt keeps its waiting-on-you task 14 days). */
   timeoutMs?: number;
   /** The ONE person allowed to answer. `ctx.ask`/`ctx.approve` default this
    *  to whoever sent the message onMessage is currently handling (see
@@ -58,7 +58,7 @@ export interface AskResult {
   via: "button" | "message";
 }
 
-const DEFAULT_TIMEOUT_MS = 10 * 60 * 1000;
+const DEFAULT_TIMEOUT_MS = 8 * 60 * 60 * 1000;
 const mapKey = (id: SaltId): string => String(id).toLowerCase();
 const pendingKey = (identityId: SaltId, chatId: SaltId): string => `${mapKey(identityId)}:${mapKey(chatId)}`;
 

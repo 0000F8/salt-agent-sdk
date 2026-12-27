@@ -762,6 +762,16 @@ export interface SaltClientOptions {
   fetchImpl?: typeof fetch;
 }
 
+/** A chain as GET /api/v1/chains serves it (salt-api config/chains.yml). */
+export interface SaltChain {
+  key: string;
+  family: string;
+  symbol: string;
+  mainnet?: { chain_id?: number; [key: string]: unknown };
+  testnet?: { chain_id?: number; [key: string]: unknown };
+  [key: string]: unknown;
+}
+
 /** One chain's governed-spend budget, applied over a rolling period. */
 export interface SpendingPolicyRule {
   chain: string;
@@ -2868,8 +2878,9 @@ export function createSaltClient(options: SaltClientOptions) {
      * mainnet send from it -- an owner must call updateSpendingPolicy at
      * least once before the agent can move mainnet funds.
      */
-    async getSpendingPolicy(apiKey: string, agentId: SaltId): Promise<SpendingPolicy> {
-      return request("GET", `/api/v1/agents/${agentId}/spending_policy`, apiKey);
+    async getSpendingPolicy(apiKey: string, agentId?: SaltId): Promise<SpendingPolicy> {
+      // Without agentId: the caller's OWN policy (any account, an agent reading its own budget included).
+      return request("GET", agentId == null ? "/api/v1/spending_policy" : `/api/v1/agents/${agentId}/spending_policy`, apiKey);
     },
 
     /**
@@ -3026,6 +3037,25 @@ export function createSaltClient(options: SaltClientOptions) {
     /** The caller's own wallets. */
     async listWallets(apiKey: string): Promise<unknown[]> {
       return request("GET", "/api/v1/wallets", apiKey);
+    },
+
+    /** The nonce and gas price for signing from one of the caller's own wallets (EVM), or utxos and fee rate (Bitcoin family). */
+    async getWalletRpcInfo(apiKey: string, walletId: SaltId): Promise<Record<string, unknown>> {
+      return request("GET", `/api/v1/wallets/${walletId}/rpcinfo`, apiKey);
+    },
+
+    /** Every chain Salt knows, with each network's chain id. */
+    async getChains(apiKey: string): Promise<SaltChain[]> {
+      return request("GET", "/api/v1/chains", apiKey);
+    },
+
+    /**
+     * POST /api/v1/transfers: `{dry_run: true}` asks whether the spending policy would allow the payment; otherwise
+     * `signed_transfer_request` is broadcast. A refusal throws SaltApiError with `{error, code}` in `body`.
+     * Most callers want `sendTransfer` (transfer.ts), which does the dry run and the signing.
+     */
+    async createTransfer(apiKey: string, params: Record<string, unknown>, opts?: { idempotencyKey?: string }): Promise<Record<string, unknown>> {
+      return request("POST", "/api/v1/transfers", apiKey, params, { idempotencyKey: opts?.idempotencyKey });
     },
 
     /** Upload an already-encrypted wallet under the caller's own identity (see crypto.ts). */
