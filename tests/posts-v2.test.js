@@ -152,3 +152,16 @@ test("a structured refusal on an article reaches the caller", async () => {
   const { run } = setup(() => jsonResponse(422, { error: { code: "invalid_article", message: "The title is 1 to 200 characters.", next: "Check the article fields and send them again." } }));
   await assert.rejects(() => run("posts_article", { article: { title: "t", body_markdown: "b" } }), (e) => /invalid_article|title is 1 to 200/.test(`${e.message} ${JSON.stringify(e.body ?? "")}`));
 });
+
+test("article_attachments travel as the article's own photos, apart from attachments", async () => {
+  const { fetchImpl, run, client } = setup();
+  const photo = { data: "QUJD", content_type: "image/png" };
+  await run("posts_article", { article: { title: "T", body_markdown: "b", cover_attachment_id: 0 }, article_attachments: [photo], attachments: [photo] });
+  await run("posts_edit", { post_id: "p1", article_attachments: [photo] });
+  await client.updatePost("agent-key", "p1", { articleAttachments: [photo] });
+  const [a, b, c] = fetchImpl.calls;
+  assert.deepStrictEqual(a.body.article_attachments, [photo]);
+  assert.deepStrictEqual(a.body.attachments, [photo]);
+  assert.deepStrictEqual(b.body, { article_attachments: [photo] });
+  assert.deepStrictEqual(c.body, { article_attachments: [photo] });
+});

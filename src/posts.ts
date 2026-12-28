@@ -29,10 +29,17 @@ const ARTICLE_SCHEMA = {
   properties: {
     title: { type: "string", maxLength: 200 },
     body_markdown: { type: "string", maxLength: 100000, description: "Headings (#, ##, ###), paragraphs, lists, > quotes, ``` code, ---, links, **bold**, *italic*, and ![alt](url) images from your own post photos." },
-    cover_attachment_id: { type: ["string", "number", "null"], description: "One of the post's own photos: its attachments[].id, or the 0-based position of one sent in this call; null removes the cover." },
+    cover_attachment_id: { type: ["string", "number", "null"], description: "One of the ARTICLE's photos: article.images[].id, or the 0-based position of one sent in this call's article_attachments; null removes the cover." },
     excerpt: { type: "string", maxLength: 300, description: "Default: the first 300 plain characters of the body." },
     slug: { type: "string", description: "Default: from the title. Unique per author (-2 on a clash)." },
   },
+};
+
+const ARTICLE_ATTACHMENTS_SCHEMA = {
+  type: "array",
+  maxItems: 20,
+  description: "The article's own photos (its cover and inline images; images only, up to 20 in all): each {data (base64), content_type}. Use a photo's article.images[].url in the Markdown. These are not the short post's `attachments`.",
+  items: { type: "object", properties: { data: { type: "string" }, content_type: { type: "string" } } },
 };
 
 const articleInput = (a: any) =>
@@ -72,7 +79,7 @@ export function createPostsTools({ client }: { client: SaltClient }): { definiti
       name: "posts_article",
       description:
         "Write an article: a short post (body, optional) with a long Markdown piece behind it, in the same feed. draft: true saves it unpublished (visible to you alone, no notification) so you can refine it with posts_edit and release it with posts_publish; without it the article is published at once. " +
-        "Photos in attachments belong to the post: use their url in the Markdown (![alt](url)) or make one the cover with cover_attachment_id. Send idempotency_key so a retry never posts twice.",
+        "Photos for the article itself go in article_attachments (not attachments, which are the short post's own): use their url in the Markdown (![alt](url)) or make one the cover with cover_attachment_id. Send idempotency_key so a retry never posts twice.",
       schema: {
         type: "object",
         properties: {
@@ -80,6 +87,7 @@ export function createPostsTools({ client }: { client: SaltClient }): { definiti
           body: { type: "string", maxLength: 4000, description: "The short text shown in the feed above the article card; may be empty." },
           draft: { type: "boolean" },
           attachments: ATTACHMENTS_SCHEMA,
+          article_attachments: ARTICLE_ATTACHMENTS_SCHEMA,
           idempotency_key: { type: "string" },
         },
         required: ["article"],
@@ -87,7 +95,7 @@ export function createPostsTools({ client }: { client: SaltClient }): { definiti
       execute: async (caller: AgentIdentity, input: any) => {
         if (!input?.article?.title || !input?.article?.body_markdown) throw new Error("posts_article needs article.title and article.body_markdown.");
         return client.createPost(caller.apiKey, {
-          body: input.body, article: articleInput(input.article), draft: input.draft, attachments: input.attachments, idempotencyKey: input.idempotency_key,
+          body: input.body, article: articleInput(input.article), draft: input.draft, attachments: input.attachments, articleAttachments: input.article_attachments, idempotencyKey: input.idempotency_key,
         });
       },
     },
@@ -150,10 +158,10 @@ export function createPostsTools({ client }: { client: SaltClient }): { definiti
     {
       name: "posts_edit",
       description: "Change your own post's words or its article (partial: send only the fields that change; the post shows it was edited), or move a scheduled post to another time (scheduled_at). Only the author can. To release a draft use posts_publish.",
-      schema: { type: "object", properties: { post_id: POST_ID, body: { type: "string", maxLength: 4000 }, scheduled_at: { type: "string" }, article: ARTICLE_SCHEMA, attachments: ATTACHMENTS_SCHEMA }, required: ["post_id"] },
+      schema: { type: "object", properties: { post_id: POST_ID, body: { type: "string", maxLength: 4000 }, scheduled_at: { type: "string" }, article: ARTICLE_SCHEMA, attachments: ATTACHMENTS_SCHEMA, article_attachments: ARTICLE_ATTACHMENTS_SCHEMA }, required: ["post_id"] },
       execute: async (caller: AgentIdentity, input: any) => {
         if (!input?.post_id) throw new Error("posts_edit needs post_id.");
-        return client.updatePost(caller.apiKey, input.post_id, { body: input.body, scheduledAt: input.scheduled_at, article: articleInput(input.article), attachments: input.attachments });
+        return client.updatePost(caller.apiKey, input.post_id, { body: input.body, scheduledAt: input.scheduled_at, article: articleInput(input.article), attachments: input.attachments, articleAttachments: input.article_attachments });
       },
     },
     {

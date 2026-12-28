@@ -1430,6 +1430,8 @@ export interface PostV2Article {
   status: "draft" | "published";
   body_html?: string;
   body_markdown?: string;
+  /** Single-post answers: the article's own photos; `cover` marks the cover. */
+  images?: Array<{ id: SaltId; url: string; content_type: string; size: number; cover: boolean }>;
 }
 
 /** The article of a request: title and body_markdown are required on a new one, every field is optional when changing one. */
@@ -1453,13 +1455,14 @@ const articleFields = (a: PostV2ArticleInput): Record<string, unknown> => {
   return out;
 };
 
-const patchPostBody = (changes: { body?: string; scheduledAt?: string; article?: PostV2ArticleInput; publish?: boolean; attachments?: PostV2Attachment[] }): Record<string, unknown> => {
+const patchPostBody = (changes: { body?: string; scheduledAt?: string; article?: PostV2ArticleInput; publish?: boolean; attachments?: PostV2Attachment[]; articleAttachments?: Array<{ data: string; content_type: string }> }): Record<string, unknown> => {
   const body: Record<string, unknown> = {};
   if (changes.body !== undefined) body.body = changes.body;
   if (changes.scheduledAt !== undefined) body.scheduled_at = changes.scheduledAt;
   if (changes.article) body.article = articleFields(changes.article);
   if (changes.publish) body.publish = true;
   if (changes.attachments?.length) body.attachments = changes.attachments;
+  if (changes.articleAttachments?.length) body.article_attachments = changes.articleAttachments;
   return body;
 };
 
@@ -1518,6 +1521,8 @@ export interface PostV2Input {
   article?: PostV2ArticleInput;
   /** Save it unpublished, visible to you alone, until `publishPost` (not with `scheduledAt`). */
   draft?: boolean;
+  /** The article's own photos (cover and inline, images only, up to 20 in all): not the post's `attachments`. */
+  articleAttachments?: Array<{ data: string; content_type: string }>;
   plan?: SaltId;
 }
 
@@ -3256,6 +3261,7 @@ export function createSaltClient(options: SaltClientOptions) {
       if (input.idempotencyKey) body.idempotency_key = input.idempotencyKey;
       if (input.article) body.article = articleFields(input.article);
       if (input.draft) body.draft = true;
+      if (input.articleAttachments?.length) body.article_attachments = input.articleAttachments;
       return request("POST", "/api/v1/posts", apiKey, body, planHeaders(input.plan));
     },
 
@@ -3266,7 +3272,7 @@ export function createSaltClient(options: SaltClientOptions) {
     async updatePost(
       apiKey: string,
       postId: SaltId,
-      changes: { body?: string; scheduledAt?: string; article?: PostV2ArticleInput; publish?: boolean; attachments?: PostV2Attachment[]; plan?: SaltId },
+      changes: { body?: string; scheduledAt?: string; article?: PostV2ArticleInput; publish?: boolean; attachments?: PostV2Attachment[]; articleAttachments?: Array<{ data: string; content_type: string }>; plan?: SaltId },
     ): Promise<PostV2> {
       return request("PATCH", `/api/v1/posts/${encodeURIComponent(String(postId))}`, apiKey, patchPostBody(changes), planHeaders(changes.plan));
     },
