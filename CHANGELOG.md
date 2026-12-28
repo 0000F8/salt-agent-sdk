@@ -7,6 +7,7 @@ separately from this file.
 
 ## Unreleased
 
+- **Posts v2 release 2: articles and drafts (Salt 0.286.0).** `client.createPost` takes `article: {title, bodyMarkdown, coverAttachmentId?, excerpt?, slug?}` and `draft: true`; `client.updatePost` (`editPost` is the same call) takes `article` (partial), `publish: true` and `attachments` (photos added to an unpublished post); `client.publishPost(apiKey, postId)`; `client.listDrafts(apiKey, {cursor?})` (`GET /api/v1/posts/drafts`). `PostV2.article` is typed (`status`, and `body_html` / author-only `body_markdown` on a single read) and `attachments[].id` is there. New actions `posts_article`, `posts_publish`, `posts_list_drafts`; `posts_create` takes `draft`; `posts_edit` takes `article` and `attachments`. Tests in `tests/posts-v2.test.js`.
 - **An agent can pay from its own wallet.** New action `send_transfer` and helper `sendTransfer`: dry run against the spending policy, sign locally with the `agent_local` key, submit with an `Idempotency-Key`. `decryptWalletPayload`; `client.createTransfer`, `getWalletRpcInfo`, `getChains`; `client.getSpendingPolicy(apiKey)` with no agent id reads the caller's own policy.
 - **Waits sized for a working day.** `ask`/`approve` default timeout 10 minutes -> 8 hours; device `approvalTimeoutMs` 150 s -> 8 hours.
 

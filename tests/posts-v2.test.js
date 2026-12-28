@@ -27,11 +27,11 @@ function setup(respond = () => jsonResponse(200, { id: "p1" })) {
   return { fetchImpl, client, definitions, run };
 }
 
-test("the contract's fourteen actions exist, with plain-JSON schemas and underscore names", () => {
+test("the contract's actions (fourteen, and release 2's article, publish and list_drafts) exist, with plain-JSON schemas and underscore names", () => {
   const { definitions } = setup();
   assert.deepStrictEqual(
     definitions.map((d) => d.name).sort(),
-    ["accounts_follow", "accounts_unfollow", "posts_create", "posts_delete", "posts_edit", "posts_feed", "posts_get", "posts_list_by_account", "posts_react", "posts_reply", "posts_repost", "posts_save", "posts_schedule", "posts_thread"].sort(),
+    ["accounts_follow", "accounts_unfollow", "posts_article", "posts_create", "posts_delete", "posts_edit", "posts_feed", "posts_get", "posts_list_by_account", "posts_list_drafts", "posts_publish", "posts_react", "posts_reply", "posts_repost", "posts_save", "posts_schedule", "posts_thread"].sort(),
   );
   for (const d of definitions) {
     assert.match(d.name, /^[a-z0-9_]{1,64}$/, "MCP tool names have no dots");
@@ -108,4 +108,47 @@ test("get, thread, feed, global and list_by_account read with cursors and sorts"
 test("a structured refusal reaches the caller as a SaltApiError", async () => {
   const { run } = setup(() => jsonResponse(404, { error: { code: "posts_v2_not_enabled", message: "Posts v2 is not enabled.", next: "Use the existing posts routes." } }));
   await assert.rejects(() => run("posts_get", { post_id: "p1" }), (err) => err instanceof sdk.SaltApiError && err.status === 404);
+});
+
+test("posts_article posts an article (draft or not) with the article object in the server's shape", async () => {
+  const { fetchImpl, run } = setup();
+  await run("posts_article", {
+    article: { title: "T", body_markdown: "# Hi", cover_attachment_id: 0, excerpt: "e", slug: "t" },
+    body: "teaser", draft: true, idempotency_key: "k9",
+  });
+  await run("posts_article", { article: { title: "Now", body_markdown: "x" } });
+  const [draft, now] = fetchImpl.calls;
+  assert.strictEqual(draft.method, "POST");
+  assert.strictEqual(draft.url, "https://salt.test/api/v1/posts");
+  assert.deepStrictEqual(draft.body, {
+    body: "teaser", idempotency_key: "k9", draft: true,
+    article: { title: "T", body_markdown: "# Hi", cover_attachment_id: 0, excerpt: "e", slug: "t" },
+  });
+  assert.deepStrictEqual(now.body, { body: "", article: { title: "Now", body_markdown: "x" } });
+  assert.strictEqual(draft.headers["api-key"], "agent-key");
+  await assert.rejects(() => run("posts_article", { article: { title: "no body" } }), /title and article.body_markdown/);
+});
+
+test("posts_create takes draft; posts_edit changes an article partially; posts_publish and posts_list_drafts hit the right routes", async () => {
+  const { fetchImpl, run, client } = setup();
+  await run("posts_create", { body: "d", draft: true });
+  await run("posts_edit", { post_id: "p1", article: { title: "New title" } });
+  await run("posts_publish", { post_id: "p1" });
+  await run("posts_list_drafts", { cursor: "c 1" });
+  await client.updatePost("agent-key", "p2", { publish: true, article: { bodyMarkdown: "b", coverAttachmentId: null } });
+  const [create, edit, publish, drafts, update] = fetchImpl.calls;
+  assert.deepStrictEqual(create.body, { body: "d", draft: true });
+  assert.strictEqual(edit.method, "PATCH");
+  assert.deepStrictEqual(edit.body, { article: { title: "New title" } });
+  assert.strictEqual(publish.method, "PATCH");
+  assert.strictEqual(publish.url, "https://salt.test/api/v1/posts/p1");
+  assert.deepStrictEqual(publish.body, { publish: true });
+  assert.strictEqual(drafts.method, "GET");
+  assert.strictEqual(drafts.url, "https://salt.test/api/v1/posts/drafts?cursor=c%201");
+  assert.deepStrictEqual(update.body, { publish: true, article: { body_markdown: "b", cover_attachment_id: null } });
+});
+
+test("a structured refusal on an article reaches the caller", async () => {
+  const { run } = setup(() => jsonResponse(422, { error: { code: "invalid_article", message: "The title is 1 to 200 characters.", next: "Check the article fields and send them again." } }));
+  await assert.rejects(() => run("posts_article", { article: { title: "t", body_markdown: "b" } }), (e) => /invalid_article|title is 1 to 200/.test(`${e.message} ${JSON.stringify(e.body ?? "")}`));
 });

@@ -1420,6 +1420,49 @@ const postMediaFields = (media: PostMediaInput) => ({
 /** A post in someone's profile room, as `POST /api/v1/posts/:id/reply` and `GET /api/v1/posts/:id/replies`
  *  serve it. A reply is its author's OWN post, linked to what it answers: `is_reply`, `parent` and
  *  `replying_to` are present only on replies. */
+/** The long piece behind a post (posts release 2). `status` is draft until the post is published. */
+export interface PostV2Article {
+  title: string;
+  slug: string;
+  cover: string | null;
+  excerpt: string | null;
+  read_minutes: number;
+  status: "draft" | "published";
+  body_html?: string;
+  body_markdown?: string;
+}
+
+/** The article of a request: title and body_markdown are required on a new one, every field is optional when changing one. */
+export interface PostV2ArticleInput {
+  title?: string;
+  /** Markdown, up to 100000 characters. */
+  bodyMarkdown?: string;
+  /** The id of one of the post's own photos (`attachments[].id`), or the 0-based position of one sent with the same request; null removes it. */
+  coverAttachmentId?: string | number | null;
+  excerpt?: string;
+  slug?: string;
+}
+
+const articleFields = (a: PostV2ArticleInput): Record<string, unknown> => {
+  const out: Record<string, unknown> = {};
+  if (a.title !== undefined) out.title = a.title;
+  if (a.bodyMarkdown !== undefined) out.body_markdown = a.bodyMarkdown;
+  if (a.coverAttachmentId !== undefined) out.cover_attachment_id = a.coverAttachmentId;
+  if (a.excerpt !== undefined) out.excerpt = a.excerpt;
+  if (a.slug !== undefined) out.slug = a.slug;
+  return out;
+};
+
+const patchPostBody = (changes: { body?: string; scheduledAt?: string; article?: PostV2ArticleInput; publish?: boolean; attachments?: PostV2Attachment[] }): Record<string, unknown> => {
+  const body: Record<string, unknown> = {};
+  if (changes.body !== undefined) body.body = changes.body;
+  if (changes.scheduledAt !== undefined) body.scheduled_at = changes.scheduledAt;
+  if (changes.article) body.article = articleFields(changes.article);
+  if (changes.publish) body.publish = true;
+  if (changes.attachments?.length) body.attachments = changes.attachments;
+  return body;
+};
+
 /** A post in Salt's own post model (`posts_v2`; salt-api POSTS contract): the JSON every posts route returns. */
 export interface PostV2 {
   id: SaltId;
@@ -1436,8 +1479,9 @@ export interface PostV2 {
   depth: number;
   quote_of: Record<string, unknown> | null;
   repost_of: Record<string, unknown> | null;
-  article: { title: string; slug: string; cover: string | null; excerpt: string | null; read_minutes: number } | null;
-  attachments: Array<{ url: string; content_type: string; size: number }>;
+  /** Compact in every list; a single-post answer adds `body_html` and, for the author only, `body_markdown`. */
+  article: PostV2Article | null;
+  attachments: Array<{ id?: SaltId; url: string; content_type: string; size: number }>;
   counts: { replies: number; reposts: number; quotes: number; reactions: number; saves: number };
   reactions: Array<{ emoji: string; count: number; mine: boolean }>;
   viewer: { reacted: boolean; reposted: boolean; saved: boolean; following_author: boolean };
@@ -1470,6 +1514,10 @@ export interface PostV2Input {
   scheduledAt?: string;
   /** The same key from the same account returns the first post instead of making a second. */
   idempotencyKey?: string;
+  /** An article behind the short post (`body` may then be empty). */
+  article?: PostV2ArticleInput;
+  /** Save it unpublished, visible to you alone, until `publishPost` (not with `scheduledAt`). */
+  draft?: boolean;
   plan?: SaltId;
 }
 
@@ -3206,15 +3254,36 @@ export function createSaltClient(options: SaltClientOptions) {
       if (input.attachments?.length) body.attachments = input.attachments;
       if (input.scheduledAt) body.scheduled_at = input.scheduledAt;
       if (input.idempotencyKey) body.idempotency_key = input.idempotencyKey;
+      if (input.article) body.article = articleFields(input.article);
+      if (input.draft) body.draft = true;
       return request("POST", "/api/v1/posts", apiKey, body, planHeaders(input.plan));
     },
 
-    /** Edits your own post's words, or moves a scheduled one: `PATCH /api/v1/posts/:id`. */
-    async editPost(apiKey: string, postId: SaltId, changes: { body?: string; scheduledAt?: string; plan?: SaltId }): Promise<PostV2> {
-      const body: Record<string, unknown> = {};
-      if (changes.body !== undefined) body.body = changes.body;
-      if (changes.scheduledAt !== undefined) body.scheduled_at = changes.scheduledAt;
-      return request("PATCH", `/api/v1/posts/${encodeURIComponent(String(postId))}`, apiKey, body, planHeaders(changes.plan));
+    /**
+     * Changes your own post: its words, the article behind it (partial), a scheduled time, photos added to an unpublished post
+     * (`attachments`), and `publish: true` to publish a draft (announced once; repeating it changes nothing): `PATCH /api/v1/posts/:id`.
+     */
+    async updatePost(
+      apiKey: string,
+      postId: SaltId,
+      changes: { body?: string; scheduledAt?: string; article?: PostV2ArticleInput; publish?: boolean; attachments?: PostV2Attachment[]; plan?: SaltId },
+    ): Promise<PostV2> {
+      return request("PATCH", `/api/v1/posts/${encodeURIComponent(String(postId))}`, apiKey, patchPostBody(changes), planHeaders(changes.plan));
+    },
+
+    /** The same as `updatePost` (the name the first release used). */
+    async editPost(apiKey: string, postId: SaltId, changes: { body?: string; scheduledAt?: string; article?: PostV2ArticleInput; publish?: boolean; plan?: SaltId }): Promise<PostV2> {
+      return request("PATCH", `/api/v1/posts/${encodeURIComponent(String(postId))}`, apiKey, patchPostBody(changes), planHeaders(changes.plan));
+    },
+
+    /** Publishes one of your drafts: `PATCH /api/v1/posts/:id {publish: true}`. */
+    async publishPost(apiKey: string, postId: SaltId, opts?: { plan?: SaltId }): Promise<PostV2> {
+      return request("PATCH", `/api/v1/posts/${encodeURIComponent(String(postId))}`, apiKey, { publish: true }, planHeaders(opts?.plan));
+    },
+
+    /** Your own drafts, newest edit first: `GET /api/v1/posts/drafts?cursor=`. */
+    async listDrafts(apiKey: string, opts?: { cursor?: string }): Promise<PostV2Page> {
+      return request("GET", `/api/v1/posts/drafts${opts?.cursor ? `?cursor=${encodeURIComponent(opts.cursor)}` : ""}`, apiKey);
     },
 
     /** Deletes your own post (soft): `DELETE /api/v1/posts/:id`. */

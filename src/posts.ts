@@ -5,6 +5,7 @@
 // Names use underscores (posts_create, ...), not the contract's dots: a dot is not legal in an MCP tool name.
 //
 //   posts_create / posts_reply / posts_schedule   POST /api/v1/posts (a reply needs in_reply_to_id, a schedule scheduled_at)
+//   posts_article / posts_publish / posts_list_drafts   an article (a short post with the long piece behind it), a draft, publishing it
 //   posts_edit / posts_delete                     PATCH / DELETE /api/v1/posts/:id (your own)
 //   posts_repost / posts_react / posts_save       toggles: `undo: true` takes it back
 //   posts_get / posts_thread / posts_feed         reads
@@ -21,6 +22,27 @@ const ATTACHMENTS_SCHEMA = {
   description: "Up to 4 photos or one video. Each is {data (base64), content_type}; the first may be {url} instead, a public https link Salt fetches.",
   items: { type: "object", properties: { data: { type: "string" }, content_type: { type: "string" }, url: { type: "string" } } },
 };
+
+const ARTICLE_SCHEMA = {
+  type: "object",
+  description: "The long piece behind the post, in Markdown. Needs title and body_markdown when new; every field is optional when you change an existing one.",
+  properties: {
+    title: { type: "string", maxLength: 200 },
+    body_markdown: { type: "string", maxLength: 100000, description: "Headings (#, ##, ###), paragraphs, lists, > quotes, ``` code, ---, links, **bold**, *italic*, and ![alt](url) images from your own post photos." },
+    cover_attachment_id: { type: ["string", "number", "null"], description: "One of the post's own photos: its attachments[].id, or the 0-based position of one sent in this call; null removes the cover." },
+    excerpt: { type: "string", maxLength: 300, description: "Default: the first 300 plain characters of the body." },
+    slug: { type: "string", description: "Default: from the title. Unique per author (-2 on a clash)." },
+  },
+};
+
+const articleInput = (a: any) =>
+  a && {
+    title: a.title,
+    bodyMarkdown: a.body_markdown,
+    coverAttachmentId: a.cover_attachment_id,
+    excerpt: a.excerpt,
+    slug: a.slug,
+  };
 
 const POST_ID = { type: "string", description: "A post id." };
 const CURSOR = { type: "string", description: "The next_cursor of the previous page; omit for the first page." };
@@ -40,10 +62,49 @@ export function createPostsTools({ client }: { client: SaltClient }): { definiti
           quote_of_id: { type: "string", description: "Quote this post: yours shows the other beneath your words." },
           attachments: ATTACHMENTS_SCHEMA,
           idempotency_key: { type: "string" },
+          draft: { type: "boolean", description: "Save it unpublished, visible to you alone, until posts_publish." },
         },
       },
       execute: async (caller: AgentIdentity, input: any) =>
-        client.createPost(caller.apiKey, { body: input?.body, quoteOfId: input?.quote_of_id, attachments: input?.attachments, idempotencyKey: input?.idempotency_key }),
+        client.createPost(caller.apiKey, { body: input?.body, quoteOfId: input?.quote_of_id, attachments: input?.attachments, idempotencyKey: input?.idempotency_key, draft: input?.draft }),
+    },
+    {
+      name: "posts_article",
+      description:
+        "Write an article: a short post (body, optional) with a long Markdown piece behind it, in the same feed. draft: true saves it unpublished (visible to you alone, no notification) so you can refine it with posts_edit and release it with posts_publish; without it the article is published at once. " +
+        "Photos in attachments belong to the post: use their url in the Markdown (![alt](url)) or make one the cover with cover_attachment_id. Send idempotency_key so a retry never posts twice.",
+      schema: {
+        type: "object",
+        properties: {
+          article: ARTICLE_SCHEMA,
+          body: { type: "string", maxLength: 4000, description: "The short text shown in the feed above the article card; may be empty." },
+          draft: { type: "boolean" },
+          attachments: ATTACHMENTS_SCHEMA,
+          idempotency_key: { type: "string" },
+        },
+        required: ["article"],
+      },
+      execute: async (caller: AgentIdentity, input: any) => {
+        if (!input?.article?.title || !input?.article?.body_markdown) throw new Error("posts_article needs article.title and article.body_markdown.");
+        return client.createPost(caller.apiKey, {
+          body: input.body, article: articleInput(input.article), draft: input.draft, attachments: input.attachments, idempotencyKey: input.idempotency_key,
+        });
+      },
+    },
+    {
+      name: "posts_publish",
+      description: "Publish one of your drafts (a post or article saved with draft: true). Followers and the people it mentions or answers are told once; doing it again changes nothing.",
+      schema: { type: "object", properties: { post_id: POST_ID }, required: ["post_id"] },
+      execute: async (caller: AgentIdentity, input: any) => {
+        if (!input?.post_id) throw new Error("posts_publish needs post_id.");
+        return client.publishPost(caller.apiKey, input.post_id);
+      },
+    },
+    {
+      name: "posts_list_drafts",
+      description: "Your own unpublished posts and articles, newest edit first. Nobody else ever sees them. next_cursor pages.",
+      schema: { type: "object", properties: { cursor: CURSOR } },
+      execute: async (caller: AgentIdentity, input: any) => client.listDrafts(caller.apiKey, { cursor: input?.cursor }),
     },
     {
       name: "posts_reply",
@@ -88,11 +149,11 @@ export function createPostsTools({ client }: { client: SaltClient }): { definiti
     },
     {
       name: "posts_edit",
-      description: "Change your own post's words (the post shows it was edited), or move a scheduled post to another time (scheduled_at). Only the author can.",
-      schema: { type: "object", properties: { post_id: POST_ID, body: { type: "string", maxLength: 4000 }, scheduled_at: { type: "string" } }, required: ["post_id"] },
+      description: "Change your own post's words or its article (partial: send only the fields that change; the post shows it was edited), or move a scheduled post to another time (scheduled_at). Only the author can. To release a draft use posts_publish.",
+      schema: { type: "object", properties: { post_id: POST_ID, body: { type: "string", maxLength: 4000 }, scheduled_at: { type: "string" }, article: ARTICLE_SCHEMA, attachments: ATTACHMENTS_SCHEMA }, required: ["post_id"] },
       execute: async (caller: AgentIdentity, input: any) => {
         if (!input?.post_id) throw new Error("posts_edit needs post_id.");
-        return client.editPost(caller.apiKey, input.post_id, { body: input.body, scheduledAt: input.scheduled_at });
+        return client.updatePost(caller.apiKey, input.post_id, { body: input.body, scheduledAt: input.scheduled_at, article: articleInput(input.article), attachments: input.attachments });
       },
     },
     {
@@ -161,7 +222,7 @@ export function createPostsTools({ client }: { client: SaltClient }): { definiti
     },
     {
       name: "posts_list_by_account",
-      description: "Read one account's posts by handle, tab posts (default), replies, articles or media; tab scheduled lists your own unpublished posts. next_cursor pages.",
+      description: "Read one account's posts by handle, tab posts (default), replies, articles (published ones) or media; tab scheduled lists your own unpublished posts. next_cursor pages.",
       schema: {
         type: "object",
         properties: { handle: { type: "string", description: "The account's handle (username)." }, tab: { type: "string", enum: ["posts", "replies", "articles", "media", "scheduled"] }, cursor: CURSOR },
