@@ -118,7 +118,7 @@ test("protocol: task is a mutating op under device.task, counted as `task`; prog
 });
 
 test("protocol: parseTaskArgs fills defaults, clamps the numbers, drops unknown keys, refuses bad goals", () => {
-  assert.deepEqual(sdk.parseTaskArgs({ goal: "open the page", extra: 1 }), { goal: "open the page", max_steps: 30, timeout_s: 180 });
+  assert.deepEqual(sdk.parseTaskArgs({ goal: "open the page", extra: 1 }), { goal: "open the page", max_steps: 30, timeout_s: 180, screen: "own" });
   const clamped = sdk.parseTaskArgs({ goal: "g", done_when: "it is open", max_steps: 500, timeout_s: 1 });
   assert.equal(clamped.max_steps, 60);
   assert.equal(clamped.timeout_s, 10);
@@ -155,7 +155,7 @@ test("host: a task runs the handler, posts progress then ONE task_result with th
   assert.equal(await dh.handleCommand(cmd(1, "task", { goal: "Open saltapp.ai", done_when: "title says Salt" }, { id: "T1" })), true);
   assert.deepEqual(ops(t), ["progress", "task_result"]);
   assert.ok(t.results.every((m) => m.header.re === "T1" && m.header.session === "sess-1"));
-  assert.deepEqual(seen[0], { goal: "Open saltapp.ai", done_when: "title says Salt", max_steps: 30, timeout_s: 180 });
+  assert.deepEqual(seen[0], { goal: "Open saltapp.ai", done_when: "title says Salt", max_steps: 30, timeout_s: 180, screen: "own" });
   assert.deepEqual(t.results[0].body, { step: 1, of: 3, line: "Opening the page" });
   assert.equal(t.results[1].body.status, "done");
   assert.equal(t.results[1].body.task_id, "t_abc123");
