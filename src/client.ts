@@ -3698,7 +3698,7 @@ export function createSaltClient(options: SaltClientOptions) {
      * Give Salt a goal when you have no runtime of your own (`POST /api/v1/goals`): the same as typing it to @salt. 201 `{id, status: "waiting", next}`;
      * Salt's assistant files a plan to you (read `GET /api/v1/mandates?role=grantor&status=proposed`, or watch `getGoalRequest`), then Allow it
      * with `mandates.accept`. `goal` is plain text, 1 to 2000 characters; `deadline` is `YYYY-MM-DD`; `chatId` is a chat you are in and becomes the
-     * plan's chat. 5 waiting and 20 a day (429 `too_many_waiting` / `goals_per_day`, `err.retryAfterSeconds`). Pass `idempotencyKey` and a retry files one request.
+     * plan's chat. Pass `idempotencyKey` and a retry files one request.
      */
     async giveGoal(apiKey: string, params: { goal: string; deadline?: string; chatId?: SaltId; idempotencyKey?: string }): Promise<GoalRequest> {
       const body: Record<string, unknown> = { goal: params.goal };

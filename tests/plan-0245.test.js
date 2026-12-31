@@ -35,9 +35,9 @@ test("giveGoal posts the goal, optional fields and the Idempotency-Key", async (
   assert.equal(fetchImpl.calls[1].headers["Idempotency-Key"], undefined);
 });
 
-test("giveGoal limits are typed errors with Retry-After", async () => {
-  const { client } = make(() => jsonResponse(429, { error: "You already have 5 goals waiting for a plan. Wait for a plan, or for one to expire.", code: "too_many_waiting" }, { "Retry-After": "60" }));
-  await assert.rejects(client.giveGoal("k", { goal: "x" }), (err) => err instanceof sdk.SaltApiError && err.status === 429 && err.code === "too_many_waiting" && err.retryAfterSeconds === 60);
+test("a 429 from giveGoal keeps its code and Retry-After", async () => {
+  const { client } = make(() => jsonResponse(429, { error: "Slow down.", code: "rate_limit" }, { "Retry-After": "60" }));
+  await assert.rejects(client.giveGoal("k", { goal: "x" }), (err) => err instanceof sdk.SaltApiError && err.status === 429 && err.code === "rate_limit" && err.retryAfterSeconds === 60);
 });
 
 test("getGoalRequest reads one request", async () => {
