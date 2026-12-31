@@ -1305,7 +1305,7 @@ export interface UpdateMandateParams {
   expires_at?: string;
   /** Change a running strategy (snake_case keys, each replaces the stored value; see `client.tunePlan`). */
   strategy?: Record<string, unknown>;
-  /** A running plan's new length in days (1 to 90) from now; not with `expires_at`. */
+  /** A running plan's new length in days from now; not with `expires_at`. */
   days?: number;
 }
 
@@ -1338,7 +1338,7 @@ export interface StrategyTuning {
   costTerms?: Record<string, unknown>[] | null;
 }
 
-/** The plan's end date: `days` (1 to 90) from now, or `expiresAt` (ISO 8601, at most 90 days out). Not both. */
+/** The plan's end date: `days` from now, or `expiresAt` (ISO 8601). Not both. At most 90 days only while the plan holds a permission other than `wake.repeat`. */
 export interface PlanTerm {
   days?: number;
   expiresAt?: string;
