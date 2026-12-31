@@ -8,6 +8,7 @@ export * from "./turn";
 export * from "./notificationSettings";
 export * from "./emailVerification";
 export * from "./crypto";
+export * from "./largeFile";
 export * from "./keyReset";
 export * from "./recovery";
 export * from "./identity";

@@ -25,11 +25,12 @@ import {
   type SignedCard,
 } from "./identity.js";
 import { resealHeldShare, type HeldRecoveryShare, type RecoveryGuardianInvitation, type RecoveryRequestForGuardian } from "./recovery.js";
-import { encryptAttachment, encryptFor, isAllowedSendContentType, MAX_ATTACHMENT_BYTES } from "./crypto.js";
+import { decryptAttachment, encryptAttachment, encryptFor, isAllowedSendContentType, MAX_ATTACHMENT_BYTES } from "./crypto.js";
+import { downloadDecrypted, fileSource, urlSource, uploadEncrypted, STREAM_FORMAT, type FileSource, type LargeFileMeta, type UploadOptions } from "./largeFile.js";
 import { buildChatKeyReset, type AgentKeyToRewrap, type IdentitySectionCiphertext, type LinkedDeviceRow, type UserKeysResponse, type VaultRow } from "./keyReset.js";
 import { encodeHelp, type HelpReason, type HelpRequest } from "./help.js";
 import { buildScreenMarker } from "./screen.js";
-import { stat, open as openFile } from "node:fs/promises";
+import { stat, open as openFile, writeFile } from "node:fs/promises";
 import type {
   LiveSession,
   MediaAsset,
@@ -454,6 +455,46 @@ export interface SendAttachmentParams {
   replyTo?: SaltId;
   /** Wait behind any recipient that is mid-turn; the result then carries `queued_for`. */
   queue?: boolean;
+}
+
+export interface SendFileParams {
+  /** A local file, or `url` for one at an http(s) address. Exactly one. */
+  path?: string;
+  url?: string;
+  /** Defaults to the file's (or URL's) last path segment. */
+  filename?: string;
+  /** Same list as sendAttachment (crypto.ts ALLOWED_SEND_CONTENT_TYPES). */
+  contentType: string;
+  caption?: string;
+  replyTo?: SaltId;
+  queue?: boolean;
+  /**
+   * For a large file: where to keep what a later call needs to resume after the process stops. It
+   * holds the file's key; written 0600, removed once sent.
+   */
+  stateFile?: string;
+  concurrency?: number;
+  signal?: AbortSignal;
+  onProgress?: (sentBytes: number, totalBytes: number) => void;
+}
+
+/** What `attachment_encrypted_key` decrypts to: an inline attachment's, or a streamed file's (`v`). */
+export interface AttachmentMeta {
+  v?: string;
+  key: string;
+  iv: string;
+  chunk_size?: number;
+  size: number;
+  filename: string;
+  content_type?: string;
+}
+
+export interface AttachmentLink {
+  url: string;
+  byte_size: number;
+  expires_in: number;
+  /** Folder files only. */
+  version?: number;
 }
 
 /**
@@ -1482,7 +1523,7 @@ export interface PostReplyParent {
   excerpt: string | null;
 }
 
-/** A post's photo or video: image/jpeg|png|webp|gif|heic or video/mp4|webm|quicktime, up to 15 MB. */
+/** A post's photo or video: image/jpeg|png|webp|gif|heic or video/mp4|webm|quicktime, up to 50 MB (longer video: uploadVideo). */
 export interface PostMediaInfo {
   url: string;
   content_type: string;
@@ -2172,6 +2213,121 @@ export function createSaltClient(options: SaltClientOptions) {
         if (err instanceof SaltApiError && (err.status === 422 || err.status === 429 || err.status === 409)) throw EmailVerificationError.from(err);
         throw err;
       }
+    },
+
+    /** A short-lived link to an attachment's ciphertext that takes Range requests. */
+    async getAttachmentUrl(apiKey: string, messageId: SaltId): Promise<AttachmentLink> {
+      return request<AttachmentLink>("GET", `/api/v1/messages/${messageId}/attachment_url`, apiKey);
+    },
+
+    /**
+     * Sends a file of any size from disk or a URL, without reading it into memory. Up to
+     * MAX_ATTACHMENT_BYTES it is sent like sendAttachment; above, it is sealed in chunks
+     * (salt-stream-v1), uploaded in parts straight to storage with retries, and can resume from
+     * `stateFile` after the process stops. The server never sees the content, name or type.
+     */
+    async sendFile(apiKey: string, chatId: SaltId, params: SendFileParams): Promise<unknown> {
+      if (Boolean(params.path) === Boolean(params.url)) throw new Error("sendFile takes a path or a url, not both");
+      if (!isAllowedSendContentType(params.contentType)) throw new Error(`content type not allowed: ${params.contentType}`);
+      const name = params.filename ?? (params.path ?? new URL(params.url as string).pathname).split("/").pop() ?? "";
+      const filename = sanitizeAttachmentFilename(name);
+      const source: FileSource = params.path ? await fileSource(params.path) : await urlSource(params.url as string, doFetch);
+      try {
+        if (source.size <= MAX_ATTACHMENT_BYTES) {
+          return await this.sendAttachment(apiKey, chatId, {
+            bytes: await source.read(0, source.size),
+            filename,
+            contentType: params.contentType,
+            caption: params.caption,
+            replyTo: params.replyTo,
+            queue: params.queue,
+          });
+        }
+
+        const recipientKeys = await this.chatRecipientKeys(apiKey, chatId);
+        const upload = await this.uploadFile(apiKey, source, params);
+        const meta: LargeFileMeta = {
+          v: STREAM_FORMAT,
+          key: upload.params.key.toString("base64"),
+          iv: upload.params.prefix.toString("base64"),
+          chunk_size: upload.params.chunkSize,
+          size: source.size,
+          filename,
+          content_type: params.contentType,
+        };
+        const [encryptedMeta, encryptedCaption] = await Promise.all([
+          encryptFor(JSON.stringify(meta), recipientKeys),
+          encryptFor(params.caption || `📎 ${filename}`, recipientKeys),
+        ]);
+        const result = await request<unknown>(
+          "POST",
+          "/api/v1/messages",
+          apiKey,
+          {
+            chat_id: chatId,
+            message: encryptedCaption,
+            attachment_upload_id: upload.uploadId,
+            attachment_encrypted_key: encryptedMeta,
+            ...(params.replyTo !== undefined && params.replyTo !== null ? { reply_to_message_id: params.replyTo } : {}),
+            ...(params.queue ? { queue: true } : {}),
+          },
+          { idempotencyKey: upload.sendKey }
+        );
+        await upload.forget();
+        return result;
+      } finally {
+        await source.close();
+      }
+    },
+
+    /** Every current member's public key (the sender included): who an attachment is encrypted for. */
+    async chatRecipientKeys(apiKey: string, chatId: SaltId): Promise<string[]> {
+      const chat = await request<SaltChat>("GET", `/api/v1/chats/${chatId}?_=${Date.now()}`, apiKey);
+      const keys = (chat?.session?.users ?? []).map((u) => u.public_key).filter((k): k is string => Boolean(k));
+      if (keys.length === 0) throw new Error(`chat ${chatId}: no recipient public keys; not sending attachment.`);
+      return keys;
+    },
+
+    /**
+     * The upload half of sendFile, for a caller that posts the reference itself (a folder file
+     * replace takes `attachment_upload_id`). The returned params hold the key and prefix.
+     */
+    async uploadFile(apiKey: string, source: FileSource, opts: Pick<UploadOptions, "stateFile" | "concurrency" | "signal" | "onProgress" | "chunkSize" | "attempts" | "retryDelayMs"> = {}) {
+      const { stateFile, concurrency, signal, onProgress, chunkSize, attempts, retryDelayMs } = opts;
+      return uploadEncrypted({
+        api: <T,>(method: string, path: string, body?: unknown, o?: { idempotencyKey?: string }) => request<T>(method, path, apiKey, body, o),
+        doFetch,
+        source,
+        stateFile,
+        concurrency,
+        signal,
+        onProgress,
+        chunkSize,
+        attempts,
+        retryDelayMs,
+      });
+    },
+
+    /**
+     * Downloads and decrypts a message's file to disk. `meta` is the decrypted
+     * `attachment_encrypted_key` (crypto.ts decryptAttachmentMeta). A streamed file is read by range
+     * and written a verified chunk at a time, resuming a partial download; anything that fails a
+     * check throws FileIntegrityError and leaves no file at `destPath`.
+     */
+    async downloadFile(
+      apiKey: string,
+      messageId: SaltId,
+      meta: AttachmentMeta,
+      destPath: string,
+      opts: { signal?: AbortSignal; onProgress?: (written: number, total: number) => void; attempts?: number; retryDelayMs?: number } = {}
+    ): Promise<void> {
+      if (meta.v === undefined) {
+        const plain = decryptAttachment(await this.getAttachment(apiKey, messageId), meta.key, meta.iv);
+        await writeFile(destPath, plain);
+        return;
+      }
+      if (meta.v !== STREAM_FORMAT) throw new Error(`unknown attachment format: ${meta.v}`);
+      await downloadDecrypted({ doFetch, link: () => this.getAttachmentUrl(apiKey, messageId), meta, destPath, ...opts });
     },
 
     /** Download an attachment's ciphertext bytes. Decrypt separately (see crypto.ts). */
@@ -4205,9 +4361,15 @@ export function createSaltClient(options: SaltClientOptions) {
             }
             let etag: string | undefined;
             let lastError: unknown;
+            let url = part.url;
             for (let attempt = 1; attempt <= attempts && !etag; attempt++) {
               try {
-                const res = await doFetch(part.url, { method: "PUT", body: chunk as never });
+                const res = await doFetch(url, { method: "PUT", body: chunk as never });
+                if (res.status === 403) {
+                  // The URL ran out on a long upload: ask for a fresh one for the next attempt.
+                  const fresh = await request<{ parts: { n: number; url: string }[] }>("POST", `/api/v1/media/${created.media.id}/parts`, apiKey, { numbers: [part.n] });
+                  url = fresh.parts[0].url;
+                }
                 if (!res.ok) throw new Error(`part ${part.n} upload -> ${res.status}`);
                 etag = res.headers?.get?.("ETag") ?? undefined;
                 if (!etag) throw new Error(`part ${part.n} upload returned no ETag`);

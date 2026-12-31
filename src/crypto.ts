@@ -200,7 +200,8 @@ export function decryptAttachment(ciphertextBuffer: Buffer, keyB64: string, ivB6
 
 /**
  * Mirrors salt-api's Api::V1::MessagesController::MAX_ATTACHMENT_BYTES --
- * the decoded-file-size cap enforced server-side on upload. Checked again
+ * the largest file sent inline (held in memory on both sides). Bigger files go
+ * in parts and are streamed (largeFile.ts, client.sendFile / downloadFile). Checked again
  * here on BOTH ends: client.sendAttachment refuses to even try encrypting
  * more than this (no point burning a PGP round-trip on an upload the
  * server will 413), and webhook.ts's inbound decrypt refuses to download
@@ -208,7 +209,17 @@ export function decryptAttachment(ciphertextBuffer: Buffer, keyB64: string, ivB6
  * getAttachment, so a message whose PGP-encrypted metadata lies about its
  * own size can't make an agent pull down and hold an unbounded blob.
  */
-export const MAX_ATTACHMENT_BYTES = 15 * 1024 * 1024;
+export const MAX_ATTACHMENT_BYTES = 50 * 1024 * 1024;
+
+/** Decrypts `resource.encrypted_key` of an attachment into the metadata client.downloadFile takes
+ *  ({key, iv, filename, content_type, size, and for a streamed file v and chunk_size}). */
+export async function decryptAttachmentMeta(
+  encryptedKey: string,
+  armoredPrivateKey: DecryptionKeyInput | DecryptionKeyInput[],
+  passphrase: string = ""
+): Promise<{ v?: string; key: string; iv: string; chunk_size?: number; size: number; filename: string; content_type?: string }> {
+  return JSON.parse(await decrypt(encryptedKey, armoredPrivateKey, passphrase));
+}
 
 export interface EncryptedAttachmentBytes {
   /** Ciphertext with the 16-byte GCM auth tag appended -- byte-identical

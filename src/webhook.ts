@@ -17,10 +17,13 @@ import { parseWakeEnvelope, type WakeEnvelope } from "./wakes.js";
 import { parseEmailReceived, parseMailGrantChanged, type EmailReceivedBody, type MailGrantChangedBody } from "./mailgrant.js";
 import { recordBrowserStepEvent } from "./browser.js";
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import express, { type Express } from "express";
 import * as asks from "./ask.js";
 import type { AskOptions, AskResult } from "./ask.js";
-import { SaltApiError, type ApproveFirstCapability, type AskForHelpParams, type Mandate, type MandateExercise, type ReactionSummary, type SaltClient, type StrategyTuneChanges } from "./client";
+import { SaltApiError, type ApproveFirstCapability, type AttachmentMeta, type AskForHelpParams, type Mandate, type MandateExercise, type ReactionSummary, type SaltClient, type StrategyTuneChanges } from "./client";
 import type { HelpRequest } from "./help.js";
 import * as pgp from "./crypto";
 import * as delegations from "./delegations";
@@ -156,6 +159,9 @@ export interface DecryptedAttachment {
    *  do that extraction here. */
   text?: string;
   unsupportedNote?: string;
+  /** Set for a file too big to hand over in memory (no `data`): streams it, decrypted and
+   *  verified, to `path`. */
+  saveTo?: (path: string) => Promise<void>;
 }
 
 /** Content types decrypted straight to UTF-8 text in `DecryptedAttachment.text`,
@@ -1476,22 +1482,35 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
     if (!message.resource?.encrypted_key) return undefined;
     try {
       const metaJson = await pgp.decrypt(message.resource.encrypted_key, identity.privateKey, pgpPassphrase);
-      const meta = JSON.parse(metaJson) as { filename: string; content_type?: string; size: number; key: string; iv: string };
+      const meta = JSON.parse(metaJson) as AttachmentMeta;
       const filename = meta.filename;
       const contentType = meta.content_type || "unknown";
+      const saveTo = (path: string) => client.downloadFile(identity.apiKey, message.message_id, meta, path);
 
       if (meta.size > pgp.MAX_ATTACHMENT_BYTES) {
         return {
           filename,
           contentType,
           size: meta.size,
-          unsupportedNote: `attached file: ${filename}, ${contentType}, ${meta.size} bytes -- too large to fetch (cap ${pgp.MAX_ATTACHMENT_BYTES} bytes).`,
+          unsupportedNote: `attached file: ${filename}, ${contentType}, ${meta.size} bytes -- too large to hand over in memory; call attachment.saveTo(path) to stream it to disk.`,
+          saveTo,
         };
       }
 
-      const ciphertextBytes = await client.getAttachment(identity.apiKey, message.message_id);
-      const plaintext = pgp.decryptAttachment(ciphertextBytes, meta.key, meta.iv);
-      const result: DecryptedAttachment = { filename, contentType, size: meta.size, data: plaintext };
+      let plaintext: Buffer;
+      if (meta.v === undefined) {
+        const ciphertextBytes = await client.getAttachment(identity.apiKey, message.message_id);
+        plaintext = pgp.decryptAttachment(ciphertextBytes, meta.key, meta.iv);
+      } else {
+        const dir = await mkdtemp(join(tmpdir(), "salt-attachment-"));
+        try {
+          await saveTo(join(dir, "file"));
+          plaintext = await readFile(join(dir, "file"));
+        } finally {
+          await rm(dir, { recursive: true, force: true });
+        }
+      }
+      const result: DecryptedAttachment = { filename, contentType, size: meta.size, data: plaintext, saveTo };
       if (isTextLikeAttachment(contentType)) {
         result.text = plaintext.toString("utf8");
       }
