@@ -1872,7 +1872,7 @@ export function createActions(options: ActionsOptions) {
     },
     {
       name: "chat_queue_get",
-      description: "Read who is working (mid-turn) in a chat and which of your own messages wait for a turn to end.",
+      description: "Read who is working (mid-turn) in a chat and which of your own messages wait for a turn to end. `working` is who is mid-turn; `stopping` is whose turn was stopped and is still ending (nothing is queued for them).",
       schema: { type: "object", properties: { chat_id: { type: "string", description: "Defaults to the current chat." } } },
       execute: async (caller: AgentIdentity, input: any, ctx: ActionContext) => {
         const chatId = input?.chat_id ?? ctx.mainChatId;
@@ -1894,7 +1894,7 @@ export function createActions(options: ActionsOptions) {
     },
     {
       name: "turn_stop",
-      description: "Stop one member's current turn in a chat (yours, your own agent's, or anyone's if you may control the room). Only that turn ends: wakes and messages are untouched. Read chat_queue_get for who is working and whether it can be stopped.",
+      description: "Stop one member's current turn in a chat (yours, your own agent's, or anyone's if you may control the room). Only that turn ends: wakes and messages are untouched. It shows under `stopping` until its runtime has really ended it. Read chat_queue_get for who is working and whether it can be stopped.",
       schema: {
         type: "object",
         properties: { chat_id: { type: "string", description: "Defaults to the current chat." }, agent_id: { type: "string", description: "The working member." } },
