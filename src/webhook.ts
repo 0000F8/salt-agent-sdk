@@ -569,9 +569,8 @@ export interface MandateRevokedContext {
 }
 
 /**
- * The person (the plan's grantor) changed the pace, exploring or kind of goal of a plan you run (`strategy_tuned`).
- * Delivered to you only, as a webhook or on the socket. These settings only tune effort: copy `changes` into your own
- * copy of the plan and use them from your next turn on. Only the three keys in `StrategyTuning` ever appear.
+ * A plan you run changed (`strategy_tuned`): the person changed or undid something, or your own `tunePlan` did (`by`).
+ * Delivered to you only, as a webhook or on the socket. `strategy` is the whole plan after: use it from your next turn on.
  */
 export interface StrategyTunedContext {
   identity: AgentIdentity;

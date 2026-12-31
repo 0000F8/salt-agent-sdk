@@ -33,6 +33,27 @@ test("tunePlan PATCHes snake_case strategy keys with the version", async () => {
   assert.deepStrictEqual(c.body, { version: 3, strategy: { pace: "careful", explore: 0.3, goal_kind: "growth" } });
 });
 
+test("tunePlan sends every strategy key by its API name, null included, and the term beside them", async () => {
+  const { fetchImpl, client } = make(() => jsonResponse(200, { id: "m1", version: 2 }));
+  const given = {
+    goal: "g", plan: ["a"], targets: [{ metric: "m" }], needs: null, budget: { amount: "5", currency: "USD", period: "month" },
+    modelBudget: { usd_per_month: 20 }, payees: [], reviewEvery: "weekly", explore: 0.3, goalKind: "sales", pace: "careful",
+    horizonDays: 30, bets: [], guardrails: [], costTerms: null,
+  };
+  await client.tunePlan("k", "m1", { version: 1, ...given, days: 45 });
+  await client.tunePlan("k", "m1", { version: 2, expiresAt: "2027-01-01T00:00:00Z" });
+  assert.deepStrictEqual(fetchImpl.calls[0].body, {
+    version: 1,
+    days: 45,
+    strategy: {
+      goal: "g", plan: ["a"], targets: [{ metric: "m" }], needs: null, budget: { amount: "5", currency: "USD", period: "month" },
+      model_budget: { usd_per_month: 20 }, payees: [], review_every: "weekly", explore: 0.3, goal_kind: "sales", pace: "careful",
+      horizon_days: 30, bets: [], guardrails: [], cost_terms: null,
+    },
+  });
+  assert.deepStrictEqual(fetchImpl.calls[1].body, { version: 2, expires_at: "2027-01-01T00:00:00Z" });
+});
+
 test("a locked key is a typed error with code plan_locked and the locked keys", async () => {
   const { client } = make(() => jsonResponse(422, { error: "You asked to keep this plan as is.", code: "plan_locked", locked: ["pace"] }));
   await assert.rejects(client.tunePlan("k", "m1", { version: 3, pace: "aggressive" }), (err) => {

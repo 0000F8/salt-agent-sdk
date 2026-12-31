@@ -1297,29 +1297,94 @@ export interface UpdateMandateParams {
   capabilities?: MandateCapabilityInput[];
   standing?: boolean;
   expires_at?: string;
-  /** Tune a running strategy: `explore`, `goal_kind`, `pace` only (see `client.tuneStrategy`). */
+  /** Change a running strategy (snake_case keys, each replaces the stored value; see `client.tunePlan`). */
   strategy?: Record<string, unknown>;
+  /** A running plan's new length in days (1 to 90) from now; not with `expires_at`. */
+  days?: number;
 }
 
 export type StrategyPace = "careful" | "balanced" | "aggressive";
 export type StrategyGoalKind = "growth" | "sales" | "support" | "research" | "content" | "scheduling" | "other";
 
-/** What the plan's grantor may change on a RUNNING strategy, no new approval: they only tune effort. */
+/**
+ * The strategy keys of a RUNNING plan that can be changed, in the SDK's camelCase. Each key given replaces the stored value, so send the
+ * whole list or object; `null` removes an optional one (`explore`, `goalKind` and `pace` go back to their default). Keys inside the
+ * objects are the API's own (`usd_per_month`, `window_days`). Limits and shapes are salt-api's: `getStrategyLimits()`.
+ */
 export interface StrategyTuning {
+  goal?: string;
+  /** The steps, the whole list. Not together with `dropPlanSteps` in one request. */
+  plan?: string[];
+  targets?: Record<string, unknown>[];
+  needs?: unknown[] | null;
+  budget?: { amount: string; currency: string; period: string } | null;
+  modelBudget?: { usd_per_month: number } | null;
+  payees?: { address: string; chain: string }[] | null;
+  reviewEvery?: "hourly" | "daily" | "weekdays" | "weekly" | "monthly";
   /** Share of effort spent on open questions, 0.05 to 0.5. */
-  explore?: number;
-  goalKind?: StrategyGoalKind;
-  pace?: StrategyPace;
+  explore?: number | null;
+  goalKind?: StrategyGoalKind | null;
+  pace?: StrategyPace | null;
+  horizonDays?: number | null;
+  bets?: Record<string, unknown>[] | null;
+  guardrails?: Record<string, unknown>[] | null;
+  costTerms?: Record<string, unknown>[] | null;
 }
 
-/** What a tune (or a request for one) changes: the three effort keys, or one capability's mode (`requestModeChange`). */
+/** The plan's end date: `days` (1 to 90) from now, or `expiresAt` (ISO 8601, at most 90 days out). Not both. */
+export interface PlanTerm {
+  days?: number;
+  expiresAt?: string;
+}
+
+/** What a change (or a request for one) moved, by the API's key, or one capability's mode (`requestModeChange`). */
 export interface StrategyTuneChanges {
+  goal?: string;
+  plan?: string[];
   /** The steps dropped from the plan: `[{index, text}]` (0-based positions in the plan before the drop). */
   drop_steps?: { index: number; text: string }[];
+  targets?: Record<string, unknown>[];
+  needs?: unknown[] | null;
+  budget?: Record<string, unknown> | null;
+  model_budget?: Record<string, unknown> | null;
+  payees?: Record<string, unknown>[] | null;
+  review_every?: string;
   explore?: number;
   goal_kind?: string;
   pace?: string;
+  horizon_days?: number | null;
+  bets?: Record<string, unknown>[] | null;
+  guardrails?: Record<string, unknown>[] | null;
+  cost_terms?: Record<string, unknown>[] | null;
+  /** The new end of the plan (ISO 8601). */
+  term?: string;
   mode_change?: { capability: ApproveFirstCapability; mode: "notify" };
+}
+
+const TUNING_KEYS: Record<keyof StrategyTuning, string> = {
+  goal: "goal", plan: "plan", targets: "targets", needs: "needs", budget: "budget", modelBudget: "model_budget", payees: "payees",
+  reviewEvery: "review_every", explore: "explore", goalKind: "goal_kind", pace: "pace", horizonDays: "horizon_days", bets: "bets",
+  guardrails: "guardrails", costTerms: "cost_terms",
+};
+
+/** The `strategy` object of a change: the keys given (null included, it removes), by their API name. */
+function strategyKeys(tuning: StrategyTuning): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [name, key] of Object.entries(TUNING_KEYS)) {
+    const value = tuning[name as keyof StrategyTuning];
+    if (value !== undefined) out[key] = value;
+  }
+  return out;
+}
+
+/** The body of a running plan's PATCH; `strategy` is left out when only the term moves. */
+function planChange(version: number, tuning: StrategyTuning, term: PlanTerm): Record<string, unknown> {
+  const body: Record<string, unknown> = { version };
+  const strategy = strategyKeys(tuning);
+  if (Object.keys(strategy).length) body.strategy = strategy;
+  if (term.days !== undefined) body.days = term.days;
+  if (term.expiresAt !== undefined) body.expires_at = term.expiresAt;
+  return body;
 }
 
 /** `getStrategyLimits`: the lists the API checks a plan against. Only the keys named here are typed; the rest is open. */
@@ -1331,8 +1396,10 @@ export interface StrategyLimits {
   [key: string]: unknown;
 }
 
-/** What the person can keep fixed on a running plan (`lockPlan`): any of the three keys, or everything. */
-export type PlanLock = "pace" | "explore" | "goal_kind" | "drop_steps" | "all";
+/** What the person can keep fixed on a running plan (`lockPlan`): any changeable key, the term, or everything. A `plan` lock covers `drop_steps`. */
+export type PlanLock =
+  | "goal" | "plan" | "drop_steps" | "targets" | "needs" | "budget" | "model_budget" | "payees" | "review_every" | "explore"
+  | "goal_kind" | "pace" | "horizon_days" | "bets" | "guardrails" | "cost_terms" | "term" | "all";
 
 /** A count the person reported for a `reported` plan target (`reportCount`). */
 export interface ReportedCount {
@@ -3418,34 +3485,22 @@ export function createSaltClient(options: SaltClientOptions) {
     },
 
     /**
-     * Change the pace, exploring or kind of goal of a RUNNING plan (an active strategy mandate). Only the plan's
-     * grantor may (a person or the account that granted it), and `version` is the mandate's current one: a 409
-     * means it changed under you, so `mandates.get` and retry. Any other strategy key is refused (422
-     * `strategy_not_editable`); a value that already holds changes nothing and bumps no version. The agent that
-     * runs the plan hears `strategy_tuned` (`onStrategyTuned`).
+     * For the plan's grantor (a person, or the account that granted it): change a RUNNING plan (an active strategy mandate), with no new
+     * approval. `version` is the mandate's current one: a 409 means it changed under you, so `mandates.get` and retry. A value that already
+     * holds changes nothing. The agent that runs the plan hears `strategy_tuned` (`onStrategyTuned`).
      */
-    async tuneStrategy(apiKey: string, mandateId: SaltId, tuning: StrategyTuning, opts: { version: number }): Promise<Mandate> {
-      const strategy: Record<string, unknown> = {};
-      if (tuning.explore !== undefined) strategy.explore = tuning.explore;
-      if (tuning.goalKind !== undefined) strategy.goal_kind = tuning.goalKind;
-      if (tuning.pace !== undefined) strategy.pace = tuning.pace;
-      return request("PATCH", `/api/v1/mandates/${mandateId}`, apiKey, { version: opts.version, strategy });
+    async tuneStrategy(apiKey: string, mandateId: SaltId, tuning: StrategyTuning & PlanTerm, opts: { version: number }): Promise<Mandate> {
+      return request("PATCH", `/api/v1/mandates/${mandateId}`, apiKey, planChange(opts.version, tuning, tuning));
     },
 
     /**
-     * Ask the person (the plan's grantor) to change the pace, exploring or kind of goal of a RUNNING plan you run.
-     * NOTHING changes until they accept: tell them you asked, do not use the new value yet. `reason` (at most 300
-     * characters) is shown with the ask. One pending request per plan; a newer one replaces it. 422 codes:
-     * `strategy_not_editable` (any other key, or the plan is not running), `invalid_strategy`, `no_change`,
-     * `invalid_reason`, `self_approved` (a plan you approved yourself has nobody to ask: use `tuneStrategy`). The
-     * request rides on the mandate as `tune_request`. If they accept you hear `strategy_tuned`; if not, `strategy_tune_declined`.
+     * File a `tune_request` for strategy keys on a RUNNING plan you run. You do not need it for your own plan: change it with `tunePlan`
+     * and tell the person. NOTHING changes until the person accepts. `reason` (at most 300 characters) is shown with the ask. A newer
+     * request replaces the pending one. A key the person locked is refused 422 `plan_locked`. Other 422 codes: `strategy_not_editable`,
+     * `invalid_strategy`, `no_change`, `invalid_reason`, `self_approved`.
      */
     async requestStrategyTune(apiKey: string, mandateId: SaltId, tuning: StrategyTuning, opts: { reason: string }): Promise<Mandate> {
-      const strategy: Record<string, unknown> = {};
-      if (tuning.explore !== undefined) strategy.explore = tuning.explore;
-      if (tuning.goalKind !== undefined) strategy.goal_kind = tuning.goalKind;
-      if (tuning.pace !== undefined) strategy.pace = tuning.pace;
-      return request("POST", `/api/v1/mandates/${mandateId}/tune_requests`, apiKey, { strategy, reason: opts.reason });
+      return request("POST", `/api/v1/mandates/${mandateId}/tune_requests`, apiKey, { strategy: strategyKeys(tuning), reason: opts.reason });
     },
 
     /**
@@ -3527,23 +3582,19 @@ export function createSaltClient(options: SaltClientOptions) {
     },
 
     /**
-     * Change the pace, exploring or kind of goal of a plan YOU run, yourself, with no ask (Salt 0.243.0): `PATCH /api/v1/mandates/:id`
-     * as the plan's grantee. Same body as `tuneStrategy`, but this is the agent's call: a key the person has locked is refused up
-     * front, 422 `plan_locked` ("You asked to keep this plan as is."; `err.code`, and `err.body.locked` names the keys), so file
-     * `requestStrategyTune` for it instead and keep the old value. Tell the person in one line what you changed (the change shows in
-     * `Mandate.strategy.tunings` with an Undo). Other refusals: 409 stale `version`, 422 `strategy_not_editable` | `invalid_strategy`,
-     * 429 `too_many_today` (10 a day per plan). A value that already holds changes nothing and bumps no version.
+     * Change a RUNNING plan YOU run, yourself, with no approval (`PATCH /api/v1/mandates/:id` as the plan's grantee): any strategy key and
+     * the end date (`days` or `expiresAt`). Your plan is yours to adjust. Then tell the person in one line what changed and why; it is
+     * recorded in `Mandate.strategy.tunings` with an Undo. A key the person locked is refused, 422 `plan_locked` (`err.code`;
+     * `err.body.locked` names the keys): keep the old value. A `modelBudget` change moves your model budget at once; `budget` does not
+     * move your owner's spending policy, which still caps every payment. Other refusals: 409 stale `version`, 422 `strategy_not_editable`
+     * (not running, or a fixed key) | `invalid_strategy` | `invalid_term` | `source_unavailable`. A value that already holds changes nothing.
      */
-    async tunePlan(apiKey: string, mandateId: SaltId, params: { version: number } & StrategyTuning): Promise<Mandate> {
-      const strategy: Record<string, unknown> = {};
-      if (params.explore !== undefined) strategy.explore = params.explore;
-      if (params.goalKind !== undefined) strategy.goal_kind = params.goalKind;
-      if (params.pace !== undefined) strategy.pace = params.pace;
-      return request("PATCH", `/api/v1/mandates/${mandateId}`, apiKey, { version: params.version, strategy });
+    async tunePlan(apiKey: string, mandateId: SaltId, params: { version: number } & StrategyTuning & PlanTerm): Promise<Mandate> {
+      return request("PATCH", `/api/v1/mandates/${mandateId}`, apiKey, planChange(params.version, params, params));
     },
 
     /**
-     * For the owner's client: keep a running plan as it is. `locks` is any of `"pace" | "explore" | "goal_kind"`, or `["all"]`, or `[]` to
+     * For the owner's client: keep a running plan as it is. `locks` is any `PlanLock` keys, or `["all"]`, or `[]` to
      * unlock; it replaces the current locks (the answer's `locks`). While locked, the agent's `tunePlan` is refused 422 `plan_locked`.
      * Only the plan's grantor (403 `locks_grantor_only` otherwise), who is not bound by their own lock. The agent is not sent an event.
      */
@@ -3617,7 +3668,7 @@ export function createSaltClient(options: SaltClientOptions) {
     },
 
     /**
-     * The closed lists and ranges the API accepts for plans (`GET /api/v1/strategies/limits`, public): `live_tunable` (explore, goal_kind, pace),
+     * The closed lists and ranges the API accepts for plans (`GET /api/v1/strategies/limits`, public): `live_tunable` (the strategy keys a running plan can change),
      * `live_narrowable` (`["drop_steps"]`: keys that can only take something away from a running plan), `lock_values`, and more.
      */
     async getStrategyLimits(): Promise<StrategyLimits> {
