@@ -66,6 +66,14 @@ test("a locked key is a typed error with code plan_locked and the locked keys", 
   });
 });
 
+test("requestStrategyTune carries the goal and a new end date; undoStart posts to the plan", async () => {
+  const { fetchImpl, client } = make(() => jsonResponse(201, { id: "m1" }));
+  await client.requestStrategyTune("k", "m1", { goal: "new", days: 10 }, { reason: "r" });
+  await client.undoStart("k", "m1");
+  assert.deepStrictEqual(fetchImpl.calls[0].body, { strategy: { goal: "new" }, reason: "r", days: 10 });
+  assert.match(fetchImpl.calls[1].url, /\/api\/v1\/mandates\/m1\/undo_start$/);
+});
+
 test("lockPlan sends locks (keys, all, or none) and the version", async () => {
   const { fetchImpl, client } = make(() => jsonResponse(200, { id: "m1", version: 5, locks: ["all"] }));
   const m = await client.lockPlan("k", "m1", { version: 4, locks: ["all"] });

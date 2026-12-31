@@ -976,6 +976,8 @@ export interface MandateChild {
 /** A mandate row as served by `GET /api/v1/mandates`/`:id` and carried on `mandate_offered`/
  *  `mandate_activated`/`mandate_paused`/`mandate_revoked` webhook events (see webhook.ts). */
 export interface Mandate {
+  /** On the answer to filing a plan: true when it started on the person's goal with no card. */
+  started?: boolean;
   id: SaltId;
   kind: MandateKind;
   status: MandateStatus;
@@ -1188,7 +1190,7 @@ export interface ResumeAllResult {
 }
 
 /** `event_type` of the plain-text lines Salt writes into a plan's chat. Chat events, not webhook events: never claim these in your own words. */
-export type PlanEventType = "plan_filed" | "plan_allowed" | "plan_acted" | "plan_paused" | "plan_resumed" | "plan_stopped" | "plan_tuned";
+export type PlanEventType = "plan_filed" | "plan_started" | "plan_allowed" | "plan_acted" | "plan_paused" | "plan_resumed" | "plan_stopped" | "plan_tuned";
 
 /** The first post a plan carries, `strategy.first_post` (read it back after Allow for `posted`). */
 export interface PlanFirstPost {
@@ -1200,6 +1202,8 @@ export interface PlanFirstPost {
 }
 
 export interface ProposeMandateParams {
+  /** A plan (goal, steps, targets ...); you are its agent and `grantor_id` the person. */
+  strategy?: Record<string, unknown>;
   grantee_id?: SaltId;
   grantee_username?: string;
   /** Only when proposing UP to a grantor rather than granting down (the caller becomes `proposed_by`). */
@@ -1216,7 +1220,9 @@ export interface ProposeMandateParams {
   /** A plan proposal only: the `strategy_id` of your plan (waiting or running) for this person that this one takes the place of.
    *  Even a reworded goal replaces it, so there are never two live plans for one goal. 422 `replaces_not_found` when none matches. */
   replaces?: string;
-  /** A grant asked for a plan: the plan's mandate id. Stopping or expiring the plan ends the grant (422 `plan_not_found`). */
+  /** With `strategy`: the message in which the person gave this goal, so the plan starts with no card (the answer's `started`). */
+  goal_message_id?: SaltId;
+  /** With `strategy`: the running plan this is a sub-plan of. Without: a grant asked for a plan: the plan's mandate id. Stopping or expiring the plan ends the grant (422 `plan_not_found`). */
   plan_id?: SaltId;
 }
 
@@ -1312,6 +1318,7 @@ export type StrategyGoalKind = "growth" | "sales" | "support" | "research" | "co
  * objects are the API's own (`usd_per_month`, `window_days`). Limits and shapes are salt-api's: `getStrategyLimits()`.
  */
 export interface StrategyTuning {
+  /** The person's. Their `tuneStrategy` changes it; the plan's agent asks with `requestStrategyTune` (`tunePlan` is refused 403 `goal_is_the_persons`). */
   goal?: string;
   /** The steps, the whole list. Not together with `dropPlanSteps` in one request. */
   plan?: string[];
@@ -3494,13 +3501,17 @@ export function createSaltClient(options: SaltClientOptions) {
     },
 
     /**
-     * File a `tune_request` for strategy keys on a RUNNING plan you run. You do not need it for your own plan: change it with `tunePlan`
-     * and tell the person. NOTHING changes until the person accepts. `reason` (at most 300 characters) is shown with the ask. A newer
-     * request replaces the pending one. A key the person locked is refused 422 `plan_locked`. Other 422 codes: `strategy_not_editable`,
-     * `invalid_strategy`, `no_change`, `invalid_reason`, `self_approved`.
+     * Ask the person for what only they can give on a RUNNING plan you run: another `goal`, or a change to a key or end date they locked
+     * (their yes applies that one change and the lock stays); also for anything you would rather have a yes on first. Everything else you
+     * change yourself with `tunePlan`. NOTHING changes until they accept: say you asked and keep the old value. `reason` (at most 300
+     * characters) is shown with the ask. A newer request replaces the pending one. 422 codes: `strategy_not_editable` (not running, or a
+     * fixed key), `invalid_strategy`, `invalid_term`, `no_change`, `invalid_reason`, `self_approved`.
      */
-    async requestStrategyTune(apiKey: string, mandateId: SaltId, tuning: StrategyTuning, opts: { reason: string }): Promise<Mandate> {
-      return request("POST", `/api/v1/mandates/${mandateId}/tune_requests`, apiKey, { strategy: strategyKeys(tuning), reason: opts.reason });
+    async requestStrategyTune(apiKey: string, mandateId: SaltId, tuning: StrategyTuning & PlanTerm, opts: { reason: string }): Promise<Mandate> {
+      const body: Record<string, unknown> = { strategy: strategyKeys(tuning), reason: opts.reason };
+      if (tuning.days !== undefined) body.days = tuning.days;
+      if (tuning.expiresAt !== undefined) body.expires_at = tuning.expiresAt;
+      return request("POST", `/api/v1/mandates/${mandateId}/tune_requests`, apiKey, body);
     },
 
     /**
@@ -3582,10 +3593,10 @@ export function createSaltClient(options: SaltClientOptions) {
     },
 
     /**
-     * Change a RUNNING plan YOU run, yourself, with no approval (`PATCH /api/v1/mandates/:id` as the plan's grantee): any strategy key and
-     * the end date (`days` or `expiresAt`). Your plan is yours to adjust. Then tell the person in one line what changed and why; it is
+     * Change a RUNNING plan YOU run, yourself, with no approval (`PATCH /api/v1/mandates/:id` as the plan's grantee): any strategy key but
+     * the goal, and the end date (`days` or `expiresAt`). The goal is the person's; the means are yours. Then tell the person in one line what changed and why; it is
      * recorded in `Mandate.strategy.tunings` with an Undo. A key the person locked is refused, 422 `plan_locked` (`err.code`;
-     * `err.body.locked` names the keys): keep the old value. A `modelBudget` change moves your model budget at once; `budget` does not
+     * `err.body.locked` names the keys): leave it, or ask with `requestStrategyTune`. A `modelBudget` change moves your model budget at once; `budget` does not
      * move your owner's spending policy, which still caps every payment. Other refusals: 409 stale `version`, 422 `strategy_not_editable`
      * (not running, or a fixed key) | `invalid_strategy` | `invalid_term` | `source_unavailable`. A value that already holds changes nothing.
      */
@@ -3600,6 +3611,14 @@ export function createSaltClient(options: SaltClientOptions) {
      */
     async lockPlan(apiKey: string, mandateId: SaltId, params: { version: number; locks: PlanLock[] }): Promise<Mandate> {
       return request("PATCH", `/api/v1/mandates/${mandateId}`, apiKey, { version: params.version, locks: params.locks });
+    },
+
+    /**
+     * For the grantor: take back a plan that started on their goal with no card (`POST /api/v1/mandates/:id/undo_start`). It stops and the
+     * plan it replaced runs again. 422 `nothing_to_undo`.
+     */
+    async undoStart(apiKey: string, mandateId: SaltId): Promise<Mandate> {
+      return request("POST", `/api/v1/mandates/${mandateId}/undo_start`, apiKey);
     },
 
     /**
