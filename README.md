@@ -810,6 +810,23 @@ async function dailyDigest() {
 
 Each source runs once with a timeout (`sourceTimeoutMs`, default 20 s, plus an `AbortSignal` for your `fetch`); one that fails is listed in `failedSources` and the rest carry on. Nothing new means no `compose` and no `post`. Items are marked seen only after `post` succeeds. Leave `compose` out for a plain "title / url" list. `seen` is required: `MemorySeenStore()` keeps marks in memory (it must outlive the runs to dedupe anything) and `FileSeenStore(file)` keeps them on disk (one job per file at a time; the write queue is per process). Both take a `ttlMs`, and `seenTtlMs` on the job sets it per run. Have `compose` return empty only for a transient failure: empty means nothing is marked, so the same items go to the model next run. See "Right tool for the job" in `AGENTS.md`.
 
+## Item counts and promises
+
+Work with several items says how far it is: `step` (items finished, 0 or more), `of` and up to 12 `stepNames` on a work report. Promises go in one report per chat, built by `commitmentsReport`. When a report changes what a plan's page shows, tell Salt, which cannot read the report.
+
+```ts
+import { createWorkReporter, commitmentsReport } from "salt-agent-sdk";
+
+const reporter = createWorkReporter(client);
+await reporter.report(me, { chatId, requesterId }, { id: "shots", status: "running", title: "Making the shots", step: 1, of: 3, stepNames: ["Shot 1", "Shot 2", "Shot 3"] });
+await reporter.report(me, { chatId, requesterId }, commitmentsReport([
+  { id: "partner-check", strategy_id: strategyId, what: "Check the partner rooms", state: "armed", due: "2026-12-31T18:00:00Z" },
+]));
+await client.progressSignal(me.apiKey, mandateId, { strategyId, kind: "commitment" });
+```
+
+The rules are in `AGENTS.md`, "Commitments and item counts".
+
 ## Who is in this chat
 
 Decide privacy-sensitive actions (device tools, anything private to a person) from Salt's own record of the chat, never from a cache or a memory service:

@@ -39,6 +39,18 @@
 // salt-fe reads it in `parseAdvantage`; Grains writes the same line into the
 // reports it makes.
 //
+// Item counts and commitments (the progress design, Salt 0.295.0). Two more
+// optional lines, written by formatWorkReport so they cannot be got wrong and
+// never cut by the 500-character detail cap:
+//
+//   progress: {"step":2,"of":3,"step_names":["Shot 1","Shot 2","Shot 3"]}
+//   commitments: [{"id","strategy_id","what","state","due","needs","detail","started_at","ended_at"}]
+//
+// `step` in `progress:` is the number of FINISHED items (0 or more); the header
+// also carries `step=2/3` when it is 1 or more. `commitments` is one report per
+// chat under the work id `commitments` (commitmentsReport builds it) and
+// replaces the previous list; it is not a job.
+//
 // Cancel (person -> agent), a WHOLE message on its own, sent into the same
 // lane a `scheduled` report came from:
 //
@@ -122,6 +134,143 @@ export interface WorkReport {
   transfer?: string;
   /** What has been shown to work, as the `advantage:` line after the title. */
   advantage?: Advantage;
+  /** Items FINISHED so far, 0 or more, for work with several items. Give it with `of`: written as the `progress:` line, and as `step=n/m` when 1 or more. */
+  step?: number;
+  /** Items in all, 1 to 999. */
+  of?: number;
+  /** A short name for each item, in order, 12 at most. */
+  stepNames?: string[];
+  /** The promises list, written as the `commitments:` line. Send it with `commitmentsReport`. */
+  commitments?: CommitmentInput[];
+}
+
+// --- Item counts --------------------------------------------------------------
+
+export const MAX_WORK_ITEMS = 999;
+export const MAX_STEP_NAMES = 12;
+const STEP_NAME_MAX = 120;
+
+export interface WorkProgress {
+  /** Items finished, 0 or more, at most `of`. */
+  step: number;
+  /** Items in all, 1 to 999. */
+  of: number;
+  stepNames?: string[];
+}
+
+/** The `progress: {json}` line for work with several items. Throws on anything but whole numbers with 0 <= step <= of <= 999 and of >= 1. */
+export function formatProgress(progress: WorkProgress): string {
+  const { step, of } = progress;
+  if (!Number.isInteger(step) || !Number.isInteger(of) || of < 1 || of > MAX_WORK_ITEMS || step < 0 || step > of) {
+    throw new Error(`Progress needs whole numbers: step (items finished, 0 or more) and of (items in all, 1 to ${MAX_WORK_ITEMS}), with step no larger than of.`);
+  }
+  const names = (progress.stepNames || []).slice(0, MAX_STEP_NAMES).map((n) => oneLine(String(n ?? ""), STEP_NAME_MAX));
+  return `progress: ${JSON.stringify({ step, of, ...(names.length ? { step_names: names } : {}) })}`;
+}
+
+// --- Commitments --------------------------------------------------------------
+
+/** The work id of the one report per chat that carries the commitments list. */
+export const COMMITMENTS_ID = "commitments";
+export const COMMITMENT_STATES = ["armed", "acting", "waiting", "done", "released"] as const;
+export type CommitmentState = (typeof COMMITMENT_STATES)[number];
+export const MAX_COMMITMENT_ROWS = 10;
+export const MAX_COMMITMENTS_CHARS = 4000;
+const COMMITMENT_CLOSED_KEPT_MS = 24 * 60 * 60 * 1000;
+
+/** One row of the `commitments:` line, as written on the wire. */
+export interface Commitment {
+  /** The work id of the promise's own report, if it posts one, so a reader shows one item. */
+  id: string;
+  strategy_id: string | null;
+  what: string;
+  state: CommitmentState;
+  /** The next time the agent wakes for it, ISO 8601. */
+  due: string | null;
+  /** What a `waiting` one needs. */
+  needs: string | null;
+  /** Why one was released. */
+  detail: string | null;
+  /** When the agent began acting on it. */
+  started_at: string | null;
+  /** When it closed. Set on `done` and `released` rows. */
+  ended_at: string | null;
+}
+
+/** What you pass in: the same fields, the optional ones may be left out. */
+export type CommitmentInput = Pick<Commitment, "id" | "what" | "state"> & Partial<Omit<Commitment, "id" | "what" | "state">>;
+
+const isClosed = (s: CommitmentState) => s === "done" || s === "released";
+
+function commitmentRow(c: CommitmentInput): Commitment {
+  if (!c || !ID_RE.test(c.id || "")) throw new Error("A commitment needs an id of letters, digits, _ or -.");
+  if (!COMMITMENT_STATES.includes(c.state)) throw new Error(`A commitment's state is one of ${COMMITMENT_STATES.join(", ")}.`);
+  const what = oneLine(c.what, 200);
+  if (!what) throw new Error("A commitment needs `what`: one line saying what was promised.");
+  const time = (v: string | null | undefined, name: string) => {
+    if (v == null) return null;
+    if (!DUE_RE.test(v) || Number.isNaN(Date.parse(v))) throw new Error(`A commitment's ${name} is an ISO 8601 time with a zone, e.g. 2026-12-31T18:00:00Z.`);
+    return v;
+  };
+  const row: Commitment = {
+    id: c.id,
+    strategy_id: c.strategy_id ?? null,
+    what,
+    state: c.state,
+    due: time(c.due, "due"),
+    needs: oneLine(c.needs ?? "", 80) || null,
+    detail: oneLine(c.detail ?? "", 200) || null,
+    started_at: time(c.started_at, "started_at"),
+    ended_at: time(c.ended_at, "ended_at"),
+  };
+  if (isClosed(row.state) && !row.ended_at) throw new Error("A done or released commitment needs ended_at (when it closed).");
+  return row;
+}
+
+/**
+ * The `commitments: [...]` line: every open row first, then those closed in the last 24 hours (newest first); older closed rows are
+ * left out. 10 rows at most and under 4000 characters (`detail` is dropped before rows are). The line replaces the previous list,
+ * so pass the whole list each time; an empty list clears it. Throws on a malformed row.
+ */
+export function formatCommitments(commitments: CommitmentInput[], opts: { now?: number } = {}): string {
+  const now = opts.now ?? Date.now();
+  const all = commitments.map(commitmentRow);
+  const open = all.filter((r) => !isClosed(r.state));
+  const closed = all
+    .filter((r) => isClosed(r.state) && now - Date.parse(r.ended_at as string) < COMMITMENT_CLOSED_KEPT_MS)
+    .sort((a, b) => Date.parse(b.ended_at as string) - Date.parse(a.ended_at as string));
+  const rows = [...open, ...closed].slice(0, MAX_COMMITMENT_ROWS);
+  const line = () => `commitments: ${JSON.stringify(rows)}`;
+  for (let i = rows.length - 1; i >= 0 && line().length >= MAX_COMMITMENTS_CHARS; i--) rows[i].detail = null;
+  while (rows.length && line().length >= MAX_COMMITMENTS_CHARS) rows.pop();
+  return line();
+}
+
+/** The one report per chat that carries the commitments list (id `commitments`, not a job). Send it each time a promise is declared, starts, waits or closes. */
+export function commitmentsReport(commitments: CommitmentInput[]): WorkReport {
+  const open = commitments.some((c) => !isClosed(c.state));
+  return { id: COMMITMENTS_ID, status: open ? "running" : "done", kind: "task", title: "Commitments", commitments };
+}
+
+/** A waiting promise's own report, under the same id as its row, which is what notifies the person. Send it beside `commitmentsReport`. */
+export function commitmentWaitingReport(commitment: CommitmentInput): WorkReport {
+  const row = commitmentRow({ ...commitment, state: "waiting" });
+  if (!row.needs) throw new Error("A waiting commitment needs `needs`: what only they can give.");
+  return { id: row.id, status: "waiting", kind: "task", title: row.what.slice(0, MAX_WORK_TITLE), detail: `needs: ${row.needs}` };
+}
+
+// The value of a `commitments:` line, or null when it is not an array. Bad rows are dropped.
+function parseCommitmentsValue(value: string): Commitment[] | null {
+  let raw: unknown;
+  try { raw = JSON.parse(value); } catch { return null; }
+  if (!Array.isArray(raw)) return null;
+  const rows: Commitment[] = [];
+  raw.slice(0, 40).forEach((c: any) => {
+    if (!c || typeof c.what !== "string" || !c.what.trim() || !COMMITMENT_STATES.includes(c.state)) return;
+    const s = (v: unknown) => (typeof v === "string" && v ? v : null);
+    rows.push({ id: s(c.id) || "", strategy_id: s(c.strategy_id), what: c.what, state: c.state, due: s(c.due), needs: s(c.needs), detail: s(c.detail), started_at: s(c.started_at), ended_at: s(c.ended_at) });
+  });
+  return rows;
 }
 
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
@@ -259,11 +408,19 @@ export function formatWorkReport(report: WorkReport): string {
   if (report.due && DUE_RE.test(report.due)) attrs.push(`due=${report.due}`);
   if (report.repeat && WORK_REPEATS.includes(report.repeat)) attrs.push(`repeat=${report.repeat}`);
   if (report.transfer && ID_RE.test(report.transfer)) attrs.push(`transfer=${report.transfer}`);
+  let progressLine = "";
+  if (report.step !== undefined || report.of !== undefined) {
+    if (report.step === undefined || report.of === undefined) throw new Error("Give step and of together: step is how many items are finished, of how many there are.");
+    progressLine = formatProgress({ step: report.step, of: report.of, stepNames: report.stepNames });
+    if (report.step >= 1) attrs.push(`step=${report.step}/${report.of}`);
+  }
+  const commitmentsLine = report.commitments ? formatCommitments(report.commitments) : "";
   const title = oneLine(report.title, MAX_WORK_TITLE);
   if (!title) throw new Error("A work report needs a title.");
   const detail = (report.detail || "").trim().slice(0, MAX_WORK_DETAIL);
   const advantage = formatAdvantage(report.advantage);
-  return `[[SALT-WORK ${attrs.join(" ")}]]\n${title}${advantage ? `\nadvantage: ${advantage}` : ""}${detail ? `\n${detail}` : ""}`;
+  const lines = [title, progressLine, advantage ? `advantage: ${advantage}` : "", commitmentsLine, detail].filter(Boolean);
+  return `[[SALT-WORK ${attrs.join(" ")}]]\n${lines.join("\n")}`;
 }
 
 /** The report in a plaintext, or null when it is not one. */
@@ -284,8 +441,30 @@ export function parseWorkReport(plaintext: string): WorkReport | null {
   if (attrs.due && DUE_RE.test(attrs.due) && !Number.isNaN(Date.parse(attrs.due))) report.due = attrs.due;
   if (WORK_REPEATS.includes(attrs.repeat as WorkRepeat)) report.repeat = attrs.repeat as WorkRepeat;
   if (attrs.transfer && ID_RE.test(attrs.transfer)) report.transfer = attrs.transfer;
+  const header = /^(\d{1,3})\/(\d{1,3})$/.exec(attrs.step || "");
+  if (header && Number(header[1]) >= 1 && Number(header[2]) >= Number(header[1])) {
+    report.step = Number(header[1]);
+    report.of = Number(header[2]);
+  }
   const kept: string[] = [];
   rest.forEach((line) => {
+    // A value shaped like data is a data line; "progress: halfway there" is the agent's own words.
+    const data = /^(progress|commitments):[ \t]*([[{].*)$/.exec(line.trim());
+    if (data && data[1] === "progress") {
+      try {
+        const p = JSON.parse(data[2]);
+        formatProgress({ step: p.step, of: p.of });
+        report.step = p.step;
+        report.of = p.of;
+        if (Array.isArray(p.step_names) && p.step_names.length) report.stepNames = p.step_names.slice(0, MAX_STEP_NAMES).map(String);
+      } catch { /* an unreadable line is no progress */ }
+      return;
+    }
+    if (data) {
+      const rows = parseCommitmentsValue(data[2]);
+      if (rows) report.commitments = rows;
+      return;
+    }
     const m = ADVANTAGE_LINE_RE.exec(line.trim());
     if (!m) { kept.push(line); return; }
     const advantage = parseAdvantage(m[1].trim());
@@ -403,7 +582,10 @@ export interface PlanReport {
     goal?: string;
     next_check_in?: string;
     progress?: Array<{ metric: string; actual: number | null; target: number | null; unit?: string; source_label?: string }>;
+    /** `state` is `todo`, `doing`, `waiting`, `done`, `failed` or `skipped`. */
     steps?: Array<{ text: string; state: string; at?: string }>;
+    /** Milestones: plain names, or objects. */
+    plan?: Array<string | { id?: string; name: string; state?: string; started_at?: string; ended_at?: string; due?: string }>;
     targets?: Array<Record<string, unknown>>;
   };
   /** The lane message it came from, and when it was posted, as Salt sent them. */

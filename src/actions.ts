@@ -17,7 +17,7 @@ import * as pgp from "./crypto";
 import { encryptWalletPayload } from "./crypto";
 import { sendTransfer, type SendTransferInput } from "./transfer";
 import * as delegations from "./delegations";
-import { createWorkReporter, newWorkId, WORK_STATUSES, type WorkReport, type WorkStatus } from "./work";
+import { createWorkReporter, formatProgress, newWorkId, WORK_STATUSES, type WorkReport, type WorkStatus } from "./work";
 import { createIdentitySharer } from "./identityShare.js";
 import type { AgentIdentity, IdentityStore } from "./identities";
 import { sameId, type SaltId } from "./ids.js";
@@ -531,7 +531,7 @@ export function createActions(options: ActionsOptions) {
 
   async function reportProgress(
     caller: AgentIdentity,
-    input: { id?: string; status: WorkStatus; title: string; detail?: string; evidence?: { transfer_id?: SaltId } },
+    input: { id?: string; status: WorkStatus; title: string; detail?: string; step?: number; of?: number; step_names?: string[]; evidence?: { transfer_id?: SaltId } },
     ctx: ActionContext
   ) {
     if (!reportTarget(ctx)) {
@@ -564,8 +564,16 @@ export function createActions(options: ActionsOptions) {
       }
     }
 
+    // Item counts are checked here so a wrong pair reaches the model as words instead of a report that is silently not sent.
+    let count: Pick<WorkReport, "step" | "of" | "stepNames"> = {};
+    if (input.step !== undefined || input.of !== undefined) {
+      if (input.step === undefined || input.of === undefined) throw new Error("Give step and of together: step is how many items are finished, of how many there are.");
+      formatProgress({ step: input.step, of: input.of });
+      count = { step: input.step, of: input.of, stepNames: input.step_names };
+    }
+
     const id = input.id && /^[A-Za-z0-9_-]{1,64}$/.test(input.id) ? input.id : newWorkId();
-    const reported = await reportWork(caller, ctx, { id, status: input.status, kind: "task", title, detail: input.detail, ...(transferId && ID_RE_TRANSFER.test(transferId) ? { transfer: transferId } : {}) });
+    const reported = await reportWork(caller, ctx, { id, status: input.status, kind: "task", title, detail: input.detail, ...count, ...(transferId && ID_RE_TRANSFER.test(transferId) ? { transfer: transferId } : {}) });
     return reported
       ? { reported: true, id, note: "Only they can see this, in their Tasks panel for this chat." }
       : { reported: false, id, note: "The report could not be delivered; carry on with the work." };
@@ -1133,7 +1141,9 @@ export function createActions(options: ActionsOptions) {
         "will take more than a few seconds, and again with the same id when the step changes; " +
         "'waiting' when you cannot continue without something from them (they are notified and can " +
         "answer you privately); 'done' or 'failed' when it ends. Keep one id for one piece of work: " +
-        "omit id to start a new one and reuse the id you get back. Delegations through " +
+        "omit id to start a new one and reuse the id you get back. When the work is several items " +
+        "(3 shots, 5 emails, 4 files), say how far it is every time: step is how many are finished, of " +
+        "how many there are, and step_names names them in order; keep one id until the last one is done. Delegations through " +
         "delegate_to_agent/consult_agent are reported for you. MONEY WORK: report 'done' on a payment only with " +
         "evidence: {transfer_id} -- it is verified as actually confirmed on-chain before the report " +
         "is delivered, and refused otherwise.",
@@ -1144,6 +1154,9 @@ export function createActions(options: ActionsOptions) {
           status: { type: "string", enum: ["running", "waiting", "done", "failed"], description: "Where the work stands now." },
           title: { type: "string", description: 'One short line, e.g. "Comparing three flights" or "I need your departure date".' },
           detail: { type: "string", description: "Optional: a sentence or two more, e.g. what you found so far or exactly what you need." },
+          step: { type: "integer", minimum: 0, maximum: 999, description: "Items finished so far, 0 or more. Give it with `of`." },
+          of: { type: "integer", minimum: 1, maximum: 999, description: "Items in all." },
+          step_names: { type: "array", items: { type: "string" }, maxItems: 12, description: "A short name for each item, in order, 12 at most." },
           evidence: {
             type: "object",
             description:

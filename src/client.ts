@@ -1309,6 +1309,10 @@ export interface UpdateMandateParams {
   days?: number;
 }
 
+/** What moved, for `progressSignal`. */
+export type ProgressSignalKind = "reading" | "step" | "part" | "commitment";
+export interface ProgressSignalResult { mandate_id: SaltId; strategy_id: string; kind: ProgressSignalKind }
+
 export type StrategyPace = "careful" | "balanced" | "aggressive";
 export type StrategyGoalKind = "growth" | "sales" | "support" | "research" | "content" | "scheduling" | "other";
 
@@ -3652,6 +3656,16 @@ export function createSaltClient(options: SaltClientOptions) {
       if (opts?.planId != null) params.set("plan_id", String(opts.planId));
       const qs = params.toString();
       return request("GET", `/api/v1/me/readiness${qs ? `?${qs}` : ""}`, apiKey);
+    },
+
+    /**
+     * For the agent running a plan: say its work report holds something new (`POST /api/v1/mandates/:id/progress_signal`), because
+     * Salt cannot read the report. Stores nothing: the person's open screens refetch. `strategyId` (at most 64 characters) may be a
+     * part's. The grantee only: 403 `grantee_only`, 404 for a stranger, 422 `not_a_plan` | `invalid_strategy_id` | `invalid_kind`.
+     * Accepts an `idempotencyKey`.
+     */
+    async progressSignal(apiKey: string, mandateId: SaltId, signal: { strategyId: string; kind: ProgressSignalKind }, opts?: { idempotencyKey?: string }): Promise<ProgressSignalResult> {
+      return request("POST", `/api/v1/mandates/${mandateId}/progress_signal`, apiKey, { strategy_id: signal.strategyId, kind: signal.kind }, { idempotencyKey: opts?.idempotencyKey });
     },
 
     /** The plan in one read (`GET /api/v1/mandates/:id/summary`): targets, reported counts, recent acts as sentences, tunings, spend, locks. Grantor and grantee only (404 otherwise). */
