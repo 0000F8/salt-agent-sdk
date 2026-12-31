@@ -3473,7 +3473,7 @@ export function createSaltClient(options: SaltClientOptions) {
      * File ONE ask with the account that decides (usually your owner): the capabilities you need, your reason,
      * a budget and a duration. Several capabilities in one call is a "strategy". The owner sees one card.
      * Start from a refusal: `err.ask.body` is ready to use (`requestGrant(key, {grantorId: body.grantor_id, capabilities: body.capabilities, reason})`).
-     * Pass a `resumeToken` of your own and it comes back on `onGrantDecided`. A 429 `ask_limit` carries `retryAfterSeconds`.
+     * Pass a `resumeToken` of your own and it comes back on `onGrantDecided`. Filing one is not rate limited; after "Not now" the same capability set waits 24 hours.
      */
     async requestGrant(apiKey: string, params: RequestGrantParams): Promise<Mandate> {
       const body: ProposeMandateParams = {

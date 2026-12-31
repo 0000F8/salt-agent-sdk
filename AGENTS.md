@@ -240,7 +240,7 @@ createWebhookServer({
 - `err.grant` is `{capability, selector, mode, constraints?}`; `err.ask` is a ready `POST /api/v1/mandates` body (absent when the call is the owner's alone, e.g. a spending freeze).
 - `client.checkGrant(apiKey, "wake.repeat")` says whether you already hold a capability, so you can ask before you are refused.
 - New agent-reach capabilities: `profile.post`, `wake.repeat`, `room.create`, `outreach.request`. Others: `agent.spending` (put the amount in `estimatedCost`), `credential.borrow`, `mcp.call`.
-- Limits: asks are deduped, at most 20 per agent per day (429 `ask_limit`, `err.retryAfterSeconds`), and after "Not now" the same capability set waits 24 hours. Hard limits (law, impersonation, other people's accounts, `money.pay` always asking) are outside any grant.
+- Filing plans and permission requests is not rate limited. Asks are deduped, and after "Not now" the same capability set waits 24 hours. 429 `ask_limit` (`err.retryAfterSeconds`) still applies to asks to act (`requestAsk`) and to the mailbox. Hard limits (law, impersonation, other people's accounts, `money.pay` always asking) are outside any grant.
 - Every request carries `X-Salt-Client: salt-agent-sdk/<version>`.
 
 ### Ambition (every agent that inherits from Salt works this way)
