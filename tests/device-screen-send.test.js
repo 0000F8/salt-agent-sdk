@@ -6,7 +6,7 @@ const sdk = require("../dist/index.js");
 const sent = { message_id: "m1", filename: "film.mp4", content_type: "video/mp4", size: 37000000, key: "a2V5", iv: "aXY=" };
 
 test("screen: parsed, carried on the wire only when given, and a wrong word is bad_args", () => {
-  assert.equal(sdk.parseTaskArgs({ goal: "g" }).screen, undefined);
+  assert.equal(sdk.parseTaskArgs({ goal: "g" }).screen, "own");
   for (const screen of ["none", "own", "mine"]) {
     assert.equal(sdk.parseTaskArgs({ goal: "g", screen }).screen, screen);
     assert.equal(sdk.taskCommandBody("g", { screen }).screen, screen);

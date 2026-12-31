@@ -624,6 +624,8 @@ export function parseTaskArgs(body: unknown): TaskArgs & { max_steps: number; ti
   }
   const out: TaskArgs & { max_steps: number; timeout_s: number } = { goal, max_steps: steps, timeout_s: timeout };
   if (doneWhen !== undefined && doneWhen !== "") out.done_when = doneWhen;
+  // absent is `own`: the agent's own screen
+  out.screen = "own";
   if (screen !== undefined && screen !== null && screen !== "") {
     if (!TASK_SCREENS.includes(screen as TaskScreen)) throw new DeviceProtocolError("bad_args", "screen must be none, own or mine");
     out.screen = screen as TaskScreen;
@@ -643,7 +645,7 @@ export function taskCommandBody(goal: string, opts: { doneWhen?: string; maxStep
   if (p.done_when !== undefined) out.done_when = p.done_when;
   if (opts.maxSteps !== undefined) out.max_steps = p.max_steps;
   if (opts.timeoutS !== undefined) out.timeout_s = p.timeout_s;
-  if (p.screen !== undefined) out.screen = p.screen;
+  if (opts.screen !== undefined) out.screen = p.screen; // only what the caller said
   return out;
 }
 
