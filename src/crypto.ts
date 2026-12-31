@@ -208,7 +208,7 @@ export function decryptAttachment(ciphertextBuffer: Buffer, keyB64: string, ivB6
  * getAttachment, so a message whose PGP-encrypted metadata lies about its
  * own size can't make an agent pull down and hold an unbounded blob.
  */
-export const MAX_ATTACHMENT_BYTES = 15 * 1024 * 1024;
+export const MAX_ATTACHMENT_BYTES = 50 * 1024 * 1024;
 
 export interface EncryptedAttachmentBytes {
   /** Ciphertext with the 16-byte GCM auth tag appended -- byte-identical
