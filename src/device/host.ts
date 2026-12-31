@@ -43,6 +43,7 @@ import {
   encodeDeviceMessage,
   MAX_COMMANDS_PER_SECOND,
   MAX_DEVICE_PLAINTEXT_BYTES,
+  DEVICE_SEND_FILE_MAX_BYTES,
   MAX_OBSERVE_PER_SECOND,
   MUTATING_OPS,
   decodePoint,
@@ -113,7 +114,9 @@ export interface DeviceHostHandlers {
    *  and returns the full result: `{settings, state, changed, refused}`. Refusals belong in
    *  `refused` (`unknown_setting`, `bad_value`, `declined`), not in a throw. Reads need no ask. */
   settings?(args: DeviceSettingsArgs): Promise<DeviceSettingsResult>;
-  readFile(args: { path: string }): Promise<FileResult>;
+  /** `send: true` asks for the file as an encrypted attachment in the lane (`FileResult.sent`), up to
+   *  DEVICE_SEND_FILE_MAX_BYTES, instead of its bytes in the result. */
+  readFile(args: { path: string; send?: boolean }): Promise<FileResult>;
   writeFile(args: { path: string; content_b64: string }): Promise<HandlerResult>;
   /** Do ONE whole task (op `task`, capability `device.task`). Optional: a host without it
    *  answers `unsupported`. The host holds the device lock for the whole run. What comes back
@@ -568,12 +571,16 @@ export function createDeviceHost(
     if (Buffer.byteLength(plaintext, "utf8") > MAX_DEVICE_PLAINTEXT_BYTES) {
       // The result itself is too big (a huge screenshot or file). Answer the
       // small error instead; never post an over-cap message.
+      const tooLarge =
+        op === "file"
+          ? `this file does not fit in one message (about 3 MB); send it with read_file {send: true}, up to ${DEVICE_SEND_FILE_MAX_BYTES} bytes`
+          : "result exceeds the per-message limit";
       const small = encodeDeviceMessage(
         { v: DEVICE_PROTOCOL_VERSION, id: deviceMessageId(), seq: nextOutSeq(), op: "error", session: snapshot.sessionId, re: header.id },
-        { code: "too_large", message: "result exceeds the per-message limit" }
+        { code: "too_large", message: tooLarge }
       );
       await transport.postResult(small, snapshot.readers);
-      return { op: "error", body: { code: "too_large", message: "result exceeds the per-message limit" } };
+      return { op: "error", body: { code: "too_large", message: tooLarge } };
     }
     await transport.postResult(plaintext, snapshot.readers);
     return { op, body };
@@ -1065,7 +1072,7 @@ export function createDeviceHost(
         return { op: "settings", body: await handlers.settings(b && typeof b === "object" ? b : {}) };
       }
       case "read_file":
-        return { op: "file", body: await handlers.readFile(body as { path: string }) };
+        return { op: "file", body: await handlers.readFile(body as { path: string; send?: boolean }) };
       case "write_file":
         return { op: "ack", body: ackBody(await handlers.writeFile(body as { path: string; content_b64: string })) };
       case "task":

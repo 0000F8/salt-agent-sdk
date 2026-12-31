@@ -689,11 +689,25 @@ const result = await device.task("Open saltapp.ai in Firefox", {
   onProgress: (p) => say(p.line),               // optional: { step, of?, line, waiting? }
   signal: abort.signal,                          // optional: aborting sends `cancel`
   onStart: (taskId) => { id = taskId; },         // optional: the id `amendTask` takes
+  screen: "own",                                 // "none" | "own" (default) | "mine"
 });
-// { task_id, status, summary, checked: {ok, what} | null, steps: [...], commands, duration_ms }
+// { task_id, status, summary, checked: {ok, what} | null, steps: [...], commands, duration_ms,
+//   screen_used?, screen_note?, files? }
 // status: done | failed | stopped | denied | timeout | paused_out
 ```
 
+- **Which screen.** `none` runs commands and files only: nothing appears on any screen. `own`
+  (default) is the agent's own hidden screen: the member's windows and keyboard are left alone.
+  `mine` is their real desktop: ask for it when they say so, or the work needs windows they have
+  open. Follow what the member said about screens. `screen_used` is what really happened;
+  `screen_note` states a limit that applied. A result without `screen_used` came from a Salt
+  Device too old to choose: it used their screen, so tell them to update it.
+- **Sending a file.** `device.sendFile(path)` uploads a file as an encrypted attachment into the
+  session's lane (up to 50 MiB; grant `device.files.read`, same roots as `readFile`) and answers
+  `sent`. To put it in a chat or folder, post there with `attachment_from_message_id:
+  sent.message_id`, `attachment_encrypted_key` = `{key, iv, filename, content_type, size}` sealed
+  for that chat's members. Never put `key` or `iv` in a model's context. A task asked to send
+  something back returns the same refs in `files`.
 - **The grant.** Capability `device.task` (selector `{device_ids}`, like the other device
   capabilities). Under **Full control** (observe + act + apps + task, every row `auto`) the
   computer runs the task's commands without asking. Under **Limited** the grant has mode

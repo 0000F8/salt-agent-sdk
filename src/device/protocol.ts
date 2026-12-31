@@ -413,6 +413,10 @@ export interface FileResult {
   path: string;
   size: number;
   content_b64: string;
+  /** Set when `read_file` was asked with `send: true`: the computer uploaded the file as an encrypted
+   *  attachment instead of putting it in the message (`content_b64` is then empty). A computer too old to
+   *  send answers without it. */
+  sent?: SentFile;
 }
 export interface DeviceAskResult {
   reason: string;
@@ -453,6 +457,38 @@ export const TASK_STEP_LINE_MAX = 140;
 export const TASK_RESULT_STEPS_MAX = 60;
 export const TASK_CHECKED_WHAT_MAX = 200;
 export const TASK_ID_MAX = 64;
+export const TASK_SCREEN_NOTE_MAX = 300;
+/** At most this many files come back with one task. */
+export const TASK_FILES_MAX = 10;
+/** The largest file the computer can send into Salt: Salt caps a stored attachment at 50 MiB and AES-GCM
+ *  adds 16 bytes. A file sent this way travels as an encrypted attachment, not inside a lane message, so
+ *  `MAX_DEVICE_PLAINTEXT_BYTES` does not apply to it. */
+export const DEVICE_SEND_FILE_MAX_BYTES = 50 * 1024 * 1024 - 16;
+
+/** Which screen a task works on. `none`: no screen at all (commands and files only). `own`: the agent's own
+ *  hidden screen; the person's windows, pointer focus and keyboard are left alone. `mine`: the person's real
+ *  desktop. Absent means `own` on a computer that knows the field. */
+export type TaskScreen = "none" | "own" | "mine";
+export const TASK_SCREENS: readonly TaskScreen[] = ["none", "own", "mine"];
+
+/** A file the computer uploaded into the session's lane as an encrypted attachment. The agent shares it into
+ *  another chat with `attachment_from_message_id: message_id` and `{key, iv, filename, content_type, size}`
+ *  sealed for that chat's members: the same stored bytes, no second upload. `key` and `iv` travel only inside
+ *  the end-to-end encrypted result and are never for a model or a log. */
+export interface SentFile {
+  message_id: string;
+  filename: string;
+  content_type: string;
+  size: number;
+  key: string;
+  iv: string;
+}
+
+/** A file a task meant to send and could not. */
+export interface UnsentFile {
+  path: string;
+  error: string;
+}
 /** The device sends `progress` at most this often (the host throttles). */
 export const PROGRESS_MIN_INTERVAL_MS = 1_000;
 /** An `amend`'s `say` is cut to this many characters. */
@@ -473,6 +509,8 @@ export interface TaskArgs {
   max_steps?: number;
   /** Seconds, 10..600, default 180. */
   timeout_s?: number;
+  /** Which screen to work on (see TaskScreen). Absent = `own`. */
+  screen?: TaskScreen;
 }
 
 /** The body of an `amend`: the new or changed instruction for a task already running. */
@@ -515,6 +553,22 @@ export interface TaskResult {
   steps: TaskStep[];
   commands: number;
   duration_ms: number;
+  /** The screen really used. Absent from a computer too old to choose one (it used the person's own). */
+  screen_used?: TaskScreen;
+  /** One plain sentence about a limit that applied to the screen used. */
+  screen_note?: string;
+  /** Files the task sent back (encrypted attachments in the lane), or why one could not be sent. */
+  files?: Array<SentFile | UnsentFile>;
+}
+
+/** One sent file, allow-listed; null when it lacks what sharing it needs. */
+export function normalizeSentFile(raw: unknown): SentFile | null {
+  if (!isRecord(raw)) return null;
+  const { message_id, filename, content_type, key, iv } = raw;
+  const size = wholeNumber(raw.size);
+  const str = (v: unknown, max: number): v is string => typeof v === "string" && v.length > 0 && v.length <= max;
+  if (!str(message_id, 64) || !str(filename, 255) || !str(content_type, 200) || !str(key, 100) || !str(iv, 100) || size === null || size < 0) return null;
+  return { message_id, filename, content_type, size, key, iv };
 }
 
 // A cap counts characters as people do (Unicode code points), not UTF-16 units, so an emoji
@@ -547,7 +601,7 @@ function wholeNumber(x: unknown): number | null {
  *  before it runs. */
 export function parseTaskArgs(body: unknown): TaskArgs & { max_steps: number; timeout_s: number } {
   if (!isRecord(body)) throw new DeviceProtocolError("bad_args", "task needs a goal");
-  const { goal, done_when, max_steps, timeout_s } = body;
+  const { goal, done_when, max_steps, timeout_s, screen } = body;
   if (typeof goal !== "string" || goal.trim().length === 0) throw new DeviceProtocolError("bad_args", "goal must be a non-empty string");
   if (charCount(goal) > TASK_GOAL_MAX) throw new DeviceProtocolError("bad_args", `goal is over ${TASK_GOAL_MAX} characters`);
   let doneWhen: string | undefined;
@@ -570,20 +624,26 @@ export function parseTaskArgs(body: unknown): TaskArgs & { max_steps: number; ti
   }
   const out: TaskArgs & { max_steps: number; timeout_s: number } = { goal, max_steps: steps, timeout_s: timeout };
   if (doneWhen !== undefined && doneWhen !== "") out.done_when = doneWhen;
+  if (screen !== undefined && screen !== null && screen !== "") {
+    if (!TASK_SCREENS.includes(screen as TaskScreen)) throw new DeviceProtocolError("bad_args", "screen must be none, own or mine");
+    out.screen = screen as TaskScreen;
+  }
   return out;
 }
 
 /** The wire body of a `task` command: only the fields that were given. */
-export function taskCommandBody(goal: string, opts: { doneWhen?: string; maxSteps?: number; timeoutS?: number } = {}): TaskArgs {
+export function taskCommandBody(goal: string, opts: { doneWhen?: string; maxSteps?: number; timeoutS?: number; screen?: TaskScreen } = {}): TaskArgs {
   const raw: Record<string, unknown> = { goal };
   if (opts.doneWhen !== undefined) raw.done_when = opts.doneWhen;
   if (opts.maxSteps !== undefined) raw.max_steps = opts.maxSteps;
   if (opts.timeoutS !== undefined) raw.timeout_s = opts.timeoutS;
+  if (opts.screen !== undefined) raw.screen = opts.screen;
   const p = parseTaskArgs(raw); // refuses what the device would refuse
   const out: TaskArgs = { goal: p.goal };
   if (p.done_when !== undefined) out.done_when = p.done_when;
   if (opts.maxSteps !== undefined) out.max_steps = p.max_steps;
   if (opts.timeoutS !== undefined) out.timeout_s = p.timeout_s;
+  if (p.screen !== undefined) out.screen = p.screen;
   return out;
 }
 
@@ -662,7 +722,7 @@ export function normalizeTaskResult(raw: unknown, fallback: { task_id?: string; 
   }
   const commands = wholeNumber(r.commands);
   const duration = wholeNumber(r.duration_ms);
-  return {
+  const out: TaskResult = {
     task_id,
     status,
     summary,
@@ -671,6 +731,19 @@ export function normalizeTaskResult(raw: unknown, fallback: { task_id?: string; 
     commands: commands !== null && commands >= 0 ? commands : 0,
     duration_ms: duration !== null && duration >= 0 ? duration : (fallback.duration_ms ?? 0),
   };
+  if (TASK_SCREENS.includes(r.screen_used as TaskScreen)) out.screen_used = r.screen_used as TaskScreen;
+  if (typeof r.screen_note === "string" && r.screen_note) out.screen_note = clip(r.screen_note, TASK_SCREEN_NOTE_MAX);
+  if (Array.isArray(r.files)) {
+    const files: Array<SentFile | UnsentFile> = [];
+    for (const f of r.files) {
+      if (files.length >= TASK_FILES_MAX) break;
+      const sent = normalizeSentFile(f);
+      if (sent) files.push(sent);
+      else if (isRecord(f) && typeof f.path === "string" && typeof f.error === "string") files.push({ path: clip(f.path, 500), error: clip(f.error, 200) });
+    }
+    if (files.length > 0) out.files = files;
+  }
+  return out;
 }
 
 // ---- the marker -------------------------------------------------------------
