@@ -105,6 +105,7 @@ While your handler runs, you are on a **turn**: the SDK shows you as working, an
 - **A person can stop your turn** (only with `stoppableTurns: true`, or `stoppable: true` on `withWorkingTurn`). Then
   `ctx.signal` aborts: pass it to your model call and tools, end promptly, and say nothing more in that turn. Salt
   cannot halt you and does not refuse your posts, so this is yours to honour. Leave Stop off if you don't watch the signal.
+  Salt shows you as `stopping` until your handler returns (at most 3 minutes), so return as soon as you can.
 - **A Stop ends the turn only.** It cancels no wake and no promise; say what is left when the person next writes.
 - While `ctx.ask` / `ctx.approve` waits for a person, the turn ends (so their answer is not queued behind you) and it
   resumes when they answer. Waiting on another agent keeps the turn open.

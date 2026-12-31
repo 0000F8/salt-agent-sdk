@@ -10,6 +10,9 @@ import type { SaltId } from "./ids.js";
 
 /** How often a running turn pings. */
 const TURN_PING_MS = 2500;
+/** How long a stopped turn whose work has not returned keeps pinging. Salt shows it as stopping for at most 3 minutes
+ *  from the Stop; a ping after that would start the turn again. */
+const STOPPING_PING_MAX_MS = 170_000;
 
 /** A member stopped this turn. The `reason` of a stopped turn's `AbortSignal`, and what a call answered 409
  *  `turn_stopped` throws. Never retry: end the turn and say nothing more in it. */
@@ -53,10 +56,19 @@ export interface WorkingMember {
   can_stop: boolean;
 }
 
+/** A turn a member stopped whose work is still ending (Salt 0.297.2). Nothing is queued for it. */
+export interface StoppingMember {
+  agent_id: SaltId;
+  /** When it was stopped. */
+  since: string;
+  expires_at: string;
+}
+
 /** `GET /api/v1/chats/:id/queue`. */
 export interface ChatQueue {
   items: QueuedItem[];
   working: WorkingMember[];
+  stopping: StoppingMember[];
 }
 
 export interface TypingOptions {
@@ -102,6 +114,7 @@ interface RunningTurn {
   waiting: number;
   pinging: boolean;
   timer?: ReturnType<typeof setInterval>;
+  stoppingTimer?: ReturnType<typeof setTimeout>;
   pending: Set<Promise<void>>;
   /** The `stop: true` on the wire, if any: a later ping goes after it. */
   stopping?: Promise<void>;
@@ -132,6 +145,7 @@ function startPinging(turn: RunningTurn): void {
 function sendStop(turn: RunningTurn): Promise<void> {
   turn.pinging = false;
   clearInterval(turn.timer);
+  clearTimeout(turn.stoppingTimer);
   const before = [turn.stopping, ...turn.pending];
   turn.stopping = Promise.all(before).then(() => turn.send({ stop: true }));
   return turn.stopping;
@@ -178,24 +192,38 @@ export async function waitInTurn<T>(wait: Promise<T>, abandon: () => void, opts:
   }
 }
 
-function abortTurn(key: string, turn: RunningTurn): void {
-  if (running.get(key) === turn) running.delete(key); // later work starts a new turn
+// Stop is cooperative: the turn is not over until its work returns, so the pings go on (Salt says "stopping") and
+// `stop: true` is sent by `withWorkingTurn` at the real end.
+function abortTurn(turn: RunningTurn): void {
+  if (turn.controller.signal.aborted) return;
+  if (turn.pinging) {
+    turn.stoppingTimer = setTimeout(() => {
+      turn.pinging = false;
+      clearInterval(turn.timer);
+    }, STOPPING_PING_MAX_MS);
+  }
+  turn.controller.abort(new TurnStoppedError());
+}
+
+/** A later turn takes the chat: the stopped one must not ping again, or Salt would take it for the current turn. Its
+ *  own `stop: true` names its old task_id, so it ends nothing of the new turn. */
+function supersede(turn: RunningTurn): void {
+  turn.pinging = false;
   clearInterval(turn.timer);
-  if (!turn.controller.signal.aborted) turn.controller.abort(new TurnStoppedError());
+  clearTimeout(turn.stoppingTimer);
 }
 
 /** Aborts this agent's running turn in this chat (only if it is `taskId`, when given). True when one was aborted. */
 export function stopRunningTurn(agentId: SaltId, chatId: SaltId, taskId?: string): boolean {
-  const key = keyOf(agentId, chatId);
-  const turn = running.get(key);
-  if (!turn || (taskId && turn.taskId !== taskId)) return false;
-  abortTurn(key, turn);
+  const turn = running.get(keyOf(agentId, chatId));
+  if (!turn || turn.controller.signal.aborted || (taskId && turn.taskId !== taskId)) return false;
+  abortTurn(turn);
   return true;
 }
 
 /**
- * Runs `fn` as one turn: pings while it runs, and says `stop: true` once it ends (returned, threw or stopped), so
- * queued messages are delivered. The dispatcher wraps its handlers in this already; use it for work you start
+ * Runs `fn` as one turn: pings while it runs (after a member's Stop too, until `fn` returns), and says `stop: true` once
+ * it has ended (returned or threw), so queued messages are delivered. The dispatcher wraps its handlers in this already; use it for work you start
  * yourself (a wake, a background job).
  */
 export async function withWorkingTurn<T>(
@@ -207,6 +235,11 @@ export async function withWorkingTurn<T>(
 ): Promise<T> {
   const key = keyOf(agent.saltAppId, chatId);
   let turn = running.get(key);
+  // Work after a Stop is a new turn; only work the stopped handler itself starts stays part of the stopped one.
+  if (turn?.controller.signal.aborted && !inTurn.getStore()?.includes(turn)) {
+    supersede(turn);
+    turn = undefined;
+  }
   const started = !turn;
   if (!turn) {
     const taskId = opts.taskId || randomUUID();
@@ -223,7 +256,7 @@ export async function withWorkingTurn<T>(
       send: async (extra) => {
         try {
           const result = await client.signalTyping(agent.apiKey, chatId, { working: true, taskId, ...extra });
-          if (result && result.stop_requested) abortTurn(key, fresh);
+          if (result && result.stop_requested) abortTurn(fresh);
         } catch {
           // non-fatal by design
         }
@@ -259,6 +292,7 @@ export async function withWorkingTurn<T>(
       current.holders -= 1;
       if (current.holders === 0) {
         clearInterval(current.timer);
+        clearTimeout(current.stoppingTimer);
         if (running.get(key) === current) running.delete(key);
         // Already said if the turn ended waiting on a person.
         await (current.pinging || current.controller.signal.aborted ? sendStop(current) : current.stopping);
@@ -271,14 +305,15 @@ export async function withWorkingTurn<T>(
 
 // --- Live events ------------------------------------------------------------------------------------------------------
 
-/** The `agent_turn` live event: someone's turn in `chatId` started, changed or ended. Refetch `client.getQueue`. */
+/** The `agent_turn` live event: someone's turn in `chatId` started, changed, was stopped or ended. A Stop is `updated`
+ *  with `stopped: true` (now stopping); `removed` is the end. Refetch `client.getQueue`. */
 export interface AgentTurnChangedContext {
   type: "agent_turn";
   action: "created" | "updated" | "removed";
   chatId: SaltId;
   agentId: SaltId;
   stoppable: boolean;
-  /** True when it ended because a member stopped it. */
+  /** A member stopped it: with `updated` it is still ending, with `removed` it has ended. */
   stopped: boolean;
   at: string | null;
 }
