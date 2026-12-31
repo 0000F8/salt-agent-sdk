@@ -218,7 +218,25 @@ export async function decryptAttachmentMeta(
   armoredPrivateKey: DecryptionKeyInput | DecryptionKeyInput[],
   passphrase: string = ""
 ): Promise<{ v?: string; key: string; iv: string; chunk_size?: number; size: number; filename: string; content_type?: string }> {
-  return JSON.parse(await decrypt(encryptedKey, armoredPrivateKey, passphrase));
+  const parsed = JSON.parse(await decrypt(encryptedKey, armoredPrivateKey, passphrase));
+  if (
+    parsed === null ||
+    typeof parsed !== "object" ||
+    typeof parsed.key !== "string" ||
+    typeof parsed.iv !== "string" ||
+    !Number.isSafeInteger(parsed.size)
+  ) {
+    throw new Error("attachment metadata is malformed");
+  }
+  return parsed as {
+    v?: string;
+    key: string;
+    iv: string;
+    chunk_size?: number;
+    size: number;
+    filename: string;
+    content_type?: string;
+  };
 }
 
 export interface EncryptedAttachmentBytes {

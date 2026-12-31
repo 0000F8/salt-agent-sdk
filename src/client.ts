@@ -2322,6 +2322,9 @@ export function createSaltClient(options: SaltClientOptions) {
       opts: { signal?: AbortSignal; onProgress?: (written: number, total: number) => void; attempts?: number; retryDelayMs?: number } = {}
     ): Promise<void> {
       if (meta.v === undefined) {
+        if (meta.size > MAX_ATTACHMENT_BYTES) {
+          throw new Error("inline attachment is too large; use attachment_url or attachment.saveTo");
+        }
         const plain = decryptAttachment(await this.getAttachment(apiKey, messageId), meta.key, meta.iv);
         await writeFile(destPath, plain);
         return;

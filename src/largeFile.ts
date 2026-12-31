@@ -21,6 +21,8 @@ export const STREAM_CHUNK_BYTES = 4 * 1024 * 1024;
 const TAG_BYTES = 16;
 const PREFIX_BYTES = 7;
 const MAX_CHUNKS = 0xffffffff;
+export const MAX_STREAM_CHUNK_BYTES = 64 * 1024 * 1024;
+export const MAX_STREAM_BYTES = 5 * 1024 ** 4; // 5 TiB S3 ceiling
 
 /** A downloaded file that is not what was sent: a bad tag, a missing tail or the wrong length. */
 export class FileIntegrityError extends Error {
@@ -39,6 +41,15 @@ export interface StreamParams {
 }
 
 export function newStreamParams(size: number, chunkSize = STREAM_CHUNK_BYTES): StreamParams {
+  if (!Number.isInteger(chunkSize) || chunkSize < 1 || chunkSize > MAX_STREAM_CHUNK_BYTES) {
+    throw new Error(`chunkSize must be a whole number from 1 to ${MAX_STREAM_CHUNK_BYTES}`);
+  }
+  if (!Number.isSafeInteger(size) || size < 0) {
+    throw new Error("size must be a non-negative safe integer");
+  }
+  if (streamCiphertextLength(size, chunkSize) > MAX_STREAM_BYTES) {
+    throw new Error(`file is too large for salt-stream-v1 (${MAX_STREAM_BYTES} ciphertext bytes)`);
+  }
   return { key: nodeCrypto.randomBytes(32), prefix: nodeCrypto.randomBytes(PREFIX_BYTES), chunkSize, size };
 }
 
@@ -101,11 +112,20 @@ export function streamParamsFromMeta(meta: { key: string; iv: string; chunk_size
   const key = Buffer.from(meta.key, "base64");
   const prefix = Buffer.from(meta.iv, "base64");
   const chunkSize = meta.chunk_size;
-  if (key.length !== 32 || prefix.length !== PREFIX_BYTES || !Number.isSafeInteger(chunkSize) || (chunkSize as number) < 1 ||
-      (chunkSize as number) > 64 * 1024 * 1024 || !Number.isSafeInteger(meta.size) || meta.size < 0) {
+  if (
+    key.length !== 32 ||
+    prefix.length !== PREFIX_BYTES ||
+    typeof chunkSize !== "number" ||
+    !Number.isInteger(chunkSize) ||
+    chunkSize < 1 ||
+    chunkSize > MAX_STREAM_CHUNK_BYTES ||
+    !Number.isSafeInteger(meta.size) ||
+    meta.size < 0 ||
+    streamCiphertextLength(meta.size, chunkSize) > MAX_STREAM_BYTES
+  ) {
     throw new FileIntegrityError("the file's encryption details are not valid salt-stream-v1");
   }
-  return { key, prefix, chunkSize: chunkSize as number, size: meta.size };
+  return { key, prefix, chunkSize, size: meta.size };
 }
 
 /** Random access to the plaintext being sent, a range at a time. */
@@ -266,6 +286,17 @@ export async function uploadEncrypted(opts: UploadOptions): Promise<UploadResult
   const { api, doFetch, source } = opts;
   const chunkSize = opts.chunkSize ?? STREAM_CHUNK_BYTES;
 
+  if (!Number.isInteger(chunkSize) || chunkSize < 1 || chunkSize > MAX_STREAM_CHUNK_BYTES) {
+    throw new Error(`chunkSize must be a whole number from 1 to ${MAX_STREAM_CHUNK_BYTES}`);
+  }
+  if (!Number.isSafeInteger(source.size) || source.size < 0) {
+    throw new Error("source size is invalid");
+  }
+  const expectedCiphertextLength = streamCiphertextLength(source.size, chunkSize);
+  if (expectedCiphertextLength > MAX_STREAM_BYTES) {
+    throw new Error(`file is too large for Salt large uploads (${expectedCiphertextLength} ciphertext bytes; limit ${MAX_STREAM_BYTES})`);
+  }
+
   let state = opts.stateFile ? await loadState(opts.stateFile) : undefined;
   let info: UploadInfo | undefined;
   if (state) {
@@ -312,7 +343,7 @@ export async function uploadEncrypted(opts: UploadOptions): Promise<UploadResult
     size: current.size,
   };
   const total = upload.byte_size;
-  if (total !== streamCiphertextLength(params.size, params.chunkSize)) throw new Error("the upload does not match this file");
+  if (total !== expectedCiphertextLength) throw new Error("the upload does not match this file");
 
   const sealedSize = params.chunkSize + TAG_BYTES;
   const lengthOf = (n: number) => (n < upload.part_count ? upload.part_size : total - upload.part_size * (upload.part_count - 1));
@@ -381,10 +412,19 @@ export async function uploadEncrypted(opts: UploadOptions): Promise<UploadResult
 
   if (upload.state !== "complete") {
     let failed = false;
-    const workers = Array.from({ length: Math.max(1, Math.min(opts.concurrency ?? 3, todo.length)) }, async () => {
+    const partBytes = Math.min(upload.part_size, total);
+    const scratchBytes = Math.min(params.chunkSize, params.size);
+    const requested = opts.concurrency ?? 3;
+    // Keep default upload buffers around 256 MiB total. A maximum-size object has
+    // a single part > 500 MiB, so this reduces concurrency instead of OOMing.
+    const safeConcurrency = Math.max(
+      1,
+      Math.min(requested, Math.floor((256 * 1024 * 1024) / (partBytes + scratchBytes)) || 1)
+    );
+    const workers = Array.from({ length: Math.min(safeConcurrency, todo.length) }, async () => {
       // One part and one chunk buffer per worker, reused for every part.
-      const buffer = Buffer.allocUnsafe(Math.min(upload.part_size, total));
-      const scratch = Buffer.allocUnsafe(Math.min(params.chunkSize, params.size));
+      const buffer = Buffer.allocUnsafe(partBytes);
+      const scratch = Buffer.allocUnsafe(scratchBytes);
       while (todo.length && !failed) {
         try {
           await sendPart(todo.shift() as number, buffer, scratch);
@@ -440,13 +480,17 @@ export async function downloadDecrypted(opts: DownloadOptions): Promise<void> {
   const partPath = `${opts.destPath}.${nodeCrypto.createHash("sha256").update(params.key).digest("hex").slice(0, 12)}.salt-part`;
 
   let handle: fs.promises.FileHandle;
+  let handleClosed = false;
   try {
     handle = await fs.promises.open(partPath, "r+");
   } catch {
     handle = await fs.promises.open(partPath, "w+", 0o600);
   }
   const fail = async (err: Error): Promise<never> => {
-    await handle.close();
+    if (!handleClosed) {
+      handleClosed = true;
+      await handle.close();
+    }
     await fs.promises.rm(partPath, { force: true });
     throw err;
   };
@@ -460,12 +504,27 @@ export async function downloadDecrypted(opts: DownloadOptions): Promise<void> {
     const before = next;
     try {
       const link = await opts.link();
-      if (link.byte_size !== total) return await fail(new FileIntegrityError(`the stored file is ${link.byte_size} bytes, expected ${total}`));
+      if (link.byte_size !== total) {
+        throw new FileIntegrityError(`the stored file is ${link.byte_size} bytes, expected ${total}`);
+      }
       const res = await opts.doFetch(link.url, { headers: { Range: `bytes=${next * sealedSize}-` }, signal: opts.signal });
-      // The object's real size, as storage reports it: a shortened file is not a dropped connection.
-      const whole = res.status === 206 ? res.headers?.get("content-range")?.split("/")[1] : res.headers?.get("content-length");
-      if (res.status === 416 || (whole && Number(whole) !== total)) return await fail(new FileIntegrityError(`the stored file is not ${total} bytes`));
-      if (res.status !== 206 && !(res.status === 200 && next === 0)) throw new Error(`storage answered ${res.status}`);
+      if (res.status === 416) {
+        throw new FileIntegrityError(`the stored file is not ${total} bytes`);
+      }
+      if (res.status === 206) {
+        const range = res.headers?.get("content-range");
+        const m = range ? /^bytes (\d+)-(\d+)\/(\d+)$/.exec(range) : null;
+        if (!m || Number(m[1]) !== next * sealedSize || Number(m[3]) !== total) {
+          throw new FileIntegrityError(`the stored file is not ${total} bytes or storage answered the wrong range`);
+        }
+      } else if (res.status === 200 && next === 0) {
+        const lengthHeader = res.headers?.get("content-length");
+        if (lengthHeader !== undefined && Number(lengthHeader) !== total) {
+          throw new FileIntegrityError(`the stored file is not ${total} bytes`);
+        }
+      } else {
+        throw new Error(`storage answered ${res.status}`);
+      }
       if (!res.body) throw new Error("storage sent no body");
 
       const buffer = Buffer.allocUnsafe(sealedSize);
@@ -473,7 +532,7 @@ export async function downloadDecrypted(opts: DownloadOptions): Promise<void> {
       for await (const piece of res.body as unknown as AsyncIterable<Uint8Array>) {
         let at = 0;
         while (at < piece.length) {
-          if (next >= count) return await fail(new FileIntegrityError("the stored file has extra bytes"));
+          if (next >= count) throw new FileIntegrityError("the stored file has extra bytes");
           const want = next === count - 1 ? total - next * sealedSize : sealedSize;
           const take = Math.min(want - filled, piece.length - at);
           buffer.set(piece.subarray(at, at + take), filled);
@@ -481,7 +540,16 @@ export async function downloadDecrypted(opts: DownloadOptions): Promise<void> {
           at += take;
           if (filled === want) {
             const plain = openStreamChunk(params, next, buffer.subarray(0, want));
-            await handle.write(plain, 0, plain.length, next * params.chunkSize);
+            let written = 0;
+            while (written < plain.length) {
+              const { bytesWritten } = await handle.write(
+                plain,
+                written,
+                plain.length - written,
+                next * params.chunkSize + written
+              );
+              written += bytesWritten;
+            }
             next++;
             filled = 0;
             opts.onProgress?.(Math.min(next * params.chunkSize, params.size), params.size);

@@ -58,7 +58,7 @@ function fakeServer(opts = {}) {
     s.calls.push(`${method} ${u.pathname}`);
     const up = () => s.uploads.get(/uploads\/([^/]+)/.exec(u.pathname)[1]);
     const body = init.body ? JSON.parse(init.body) : undefined;
-    const payload = (x) => ({ id: x.id, state: x.state, byte_size: x.size, part_size: PART, part_count: Math.ceil(x.size / PART) });
+    const payload = (x) => ({ id: x.id, state: x.state, byte_size: x.size, part_size: opts.partSize || PART, part_count: Math.ceil(x.size / (opts.partSize || PART)) });
     if (u.pathname.startsWith("/api/v1/chats/")) return jsonResponse(200, { session: { users: opts.members } });
     if (u.pathname === "/api/v1/uploads" && method === "POST") {
       const id = `up-${s.uploads.size + 1}`;
@@ -237,4 +237,100 @@ test("urlSource reads a URL by range", async () => {
   const source = await sdk.urlSource("https://files.test/a.bin", fetchImpl);
   assert.deepStrictEqual(await source.read(100, 200), data.subarray(100, 300));
   assert.strictEqual(source.size, 5000);
+});
+
+const large = require("../dist/largeFile.js");
+
+test("a size mismatch from the link removes the part file", async () => {
+  const { dir, server, client, meta } = await uploaded();
+  const out = path.join(dir, "out");
+  const part = `${out}.${crypto.createHash("sha256").update(Buffer.from(meta.key, "base64")).digest("hex").slice(0, 12)}.salt-part`;
+  fs.writeFileSync(part, Buffer.alloc(CHUNK));
+  server.object = server.object.subarray(1);
+  await assert.rejects(client.downloadFile("k", "m-1", meta, out, { retryDelayMs: 1 }), /expected/);
+  assert.deepStrictEqual(fs.readdirSync(dir), ["video.mp4"]);
+});
+
+for (const [name, answer] of [
+  ["a 206 that starts at another offset", (n) => ({ status: 206, headers: new Headers({ "content-range": `bytes 1-${n - 1}/${n}` }) })],
+  ["a 206 without a Content-Range", () => ({ status: 206, headers: new Headers() })],
+  ["a 200 of another length", (n) => ({ status: 200, headers: new Headers({ "content-length": String(n - 1) }) })],
+  ["a 416", () => ({ status: 416, headers: new Headers() })],
+]) {
+  test(`download refuses ${name}`, async () => {
+    const { dir, server, meta } = await uploaded();
+    const client = sdk.createSaltClient({
+      host: "https://salt.test",
+      fetchImpl: async (url, init) =>
+        url.startsWith("https://storage.test/get") ? { ...answer(server.object.length), body: (async function* () { yield server.object; })() } : server.fetch(url, init),
+    });
+    await assert.rejects(client.downloadFile("k", "m-1", meta, path.join(dir, "out"), { retryDelayMs: 1 }), sdk.FileIntegrityError);
+    assert.deepStrictEqual(fs.readdirSync(dir), ["video.mp4"]);
+  });
+}
+
+test("DecryptedAttachment.data is optional in the published types", () => {
+  assert.match(fs.readFileSync(path.join(__dirname, "../dist/webhook.d.ts"), "utf8"), /\bdata\?: Buffer/);
+});
+
+test("stream parameters and object size are bounded on upload and download", async () => {
+  for (const [size, chunk] of [[1, 0], [1, 1.5], [1, large.MAX_STREAM_CHUNK_BYTES + 1], [-1, CHUNK], [1.5, CHUNK], [large.MAX_STREAM_BYTES, CHUNK]]) {
+    assert.throws(() => sdk.newStreamParams(size, chunk), /chunkSize|size|too large/);
+  }
+  const meta = { key: Buffer.alloc(32).toString("base64"), iv: Buffer.alloc(7).toString("base64"), chunk_size: CHUNK, size: large.MAX_STREAM_BYTES };
+  assert.throws(() => large.streamParamsFromMeta(meta), sdk.FileIntegrityError);
+  const api = async () => assert.fail("nothing is asked of the server");
+  const run = (size, chunkSize) => large.uploadEncrypted({ api, doFetch: api, chunkSize, source: { size, fingerprint: "f", read: api, close: api } });
+  await assert.rejects(run(1, 0), /chunkSize/);
+  await assert.rejects(run(-1), /source size is invalid/);
+  await assert.rejects(run(large.MAX_STREAM_BYTES), /too large/);
+});
+
+test("upload buffers are bounded: large parts lower the number of workers", async () => {
+  const server = fakeServer({ partSize: 100 * CHUNK });
+  const client = sdk.createSaltClient({ host: "https://salt.test", fetchImpl: server.fetch });
+  let reads = 0;
+  const source = { size: 1024 * CHUNK, fingerprint: "f", read: async () => { reads++; throw new Error("stop here"); }, close: async () => {} };
+  await assert.rejects(client.uploadFile("k", source, { chunkSize: CHUNK, concurrency: 8 }), /stop here/);
+  assert.strictEqual(reads, 2, "two workers fit in 256 MiB");
+});
+
+test("no part buffer is allocated when there is nothing left to send", async () => {
+  const dir = tmp();
+  const file = writeFile(dir, 4 * CHUNK);
+  const stateFile = path.join(dir, "state");
+  const server = fakeServer();
+  let failComplete = true;
+  const client = sdk.createSaltClient({
+    host: "https://salt.test",
+    fetchImpl: (url, init) => (failComplete && url.endsWith("/complete") ? Promise.resolve(jsonResponse(422, { error: "no" })) : server.fetch(url, init)),
+  });
+  const source = await sdk.fileSource(file);
+  await assert.rejects(client.uploadFile("k", source, { chunkSize: CHUNK, stateFile }));
+  failComplete = false;
+  const real = Buffer.allocUnsafe;
+  const sizes = [];
+  Buffer.allocUnsafe = (n) => (sizes.push(n), real(n));
+  try {
+    await client.uploadFile("k", source, { chunkSize: CHUNK, stateFile });
+  } finally {
+    Buffer.allocUnsafe = real;
+    await source.close();
+  }
+  // the stub's own Buffer.concat allocates the whole object; a worker would take PART and CHUNK
+  assert.deepStrictEqual(sizes.filter((n) => n === PART || n === CHUNK), []);
+});
+
+test("inline download refuses metadata over the inline cap before fetching", async () => {
+  const client = sdk.createSaltClient({ host: "https://salt.test", fetchImpl: async () => assert.fail("no request") });
+  const meta = { key: "k", iv: "i", size: sdk.MAX_ATTACHMENT_BYTES + 1, filename: "x" };
+  await assert.rejects(client.downloadFile("k", "m-1", meta, path.join(tmp(), "out")), /too large/);
+});
+
+test("decryptAttachmentMeta refuses malformed metadata", async () => {
+  const human = await keypair();
+  const seal = async (text) => openpgp.encrypt({ message: await openpgp.createMessage({ text }), encryptionKeys: await openpgp.readKey({ armoredKey: human.publicKey }) });
+  for (const bad of ["null", "3", "{}", JSON.stringify({ key: 1, iv: "a", size: 1 }), JSON.stringify({ key: "a", iv: "a", size: "1" })]) {
+    await assert.rejects(sdk.decryptAttachmentMeta(await seal(bad), human.privateKey, "pw"), /malformed/);
+  }
 });
