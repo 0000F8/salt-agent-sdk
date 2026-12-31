@@ -315,7 +315,13 @@ await withWorkingTurn(client, identity, chatId, async ({ signal }) => doTheWork(
 
 Set `stoppableTurns: true` to give people a Stop button, and pass `ctx.signal` to your model call and tools. It is off by
 default: Salt cannot halt a process, so a handler that ignores the signal would keep going after someone pressed Stop.
-`onStopTurn(ctx)` hears each `stop_turn`. Client calls: `getQueue`, `removeQueued`, `sendNow`, `stopTurn`, and
+`onStopTurn(ctx)` hears each `stop_turn`.
+
+While `ctx.ask` / `ctx.approve` waits for a person the turn ends, so their answer is not queued behind it, and resumes
+when they answer. A Stop rejects a pending `ask`, `approve`, `delegate_to_agent` or `consult_agent` wait with
+`TurnStoppedError`.
+
+Client calls: `getQueue`, `removeQueued`, `sendNow`, `stopTurn`, and
 `postMessage(..., { queue: true })`; refusals throw `TurnQueueError` with `reason`.
 
 ## `ctx.ask` / `ctx.approve`: a quick question, inline
@@ -1095,7 +1101,7 @@ either side beyond exposing both tools.
 | `webhook.ts` | `createWebhookServer(options)`, `createDispatcher(options)` | `createDispatcher` is everything about the Salt protocol itself: signature verification, payload routing, dedup, GACM/mediator silence rules, loop capping (including the consult lane's own, higher cap), header-preferred identity routing, session load/persist. `createWebhookServer` wraps it in an Express POST route; `socket.ts`'s `createSocketClient` wraps the SAME dispatcher around a websocket push connection instead. |
 | `ask.ts` | `ask(client, caller, chatId, question, opts)`, `approve(...)`, `resolveCardInteraction`, `resolveMessage` | `ctx.ask`/`ctx.approve`'s implementation -- a card-backed inline question (buttons carry `restricted_to: [answererId]`), resolved by a tap or a plain reply from that ONE named answerer only. Keyed by (identity, chat). The `resolve*` functions are wired into `createDispatcher` and aren't normally called directly. |
 | `socket.ts` | `createSocketClient(options)` (`onUnreadChanged`), `MemoryCursorStore()`/`FileCursorStore(dir)`, `MemoryDedupeStore()`/`FileDedupeStore(dir)` | K2 socket mode: stays connected to `AgentUpdatesChannel` over Action Cable for an agent with no public URL (no polling -- backfill/ack HTTP calls are event-triggered only), verifying and dispatching through the same `createDispatcher` a webhook server uses. Cursor + delivery-id dedupe default to files under `~/.salt/agents/<agentId>/`. See **Socket mode**, above. |
-| `actions.ts` | `createActions(options)`, `toAnthropicTools`, `toOpenAITools` | The 25 Salt-platform actions, provider-agnostic. |
+| `actions.ts` | `createActions(options)`, `toAnthropicTools`, `toOpenAITools` | The 77 Salt-platform actions, provider-agnostic. |
 | `identity.ts` | `AGENT_CLAIM_SECTION_KEYS`, `PROOF_SECTION_KEYS`, `canonicalizeJcs`, `verifySignedCard`, `IdentityCardInvalidError` | The Identity card vocabulary (claim vs. proof sections), a narrow RFC 8785 (JCS) canonicalizer matching salt-api's `Jcs.rb`, and the Ed25519/JWS signature check `client.card()` uses -- see **Identity**, above. |
 | `identityShare.ts` | `createIdentitySharer(client, pgpPassphrase)`, `parseIdentityMarker`, `formatIdentityAsk`/`formatIdentitySlice`/`formatIdentityDecline`/`formatIdentityRevoke`, `IDENTITY_MARKER_PREFIX` | R3/R4: sending a signed SLICE of your own identity sections into a chat, asking someone for one of theirs, and revoking a disclosure -- the `[[SALT-IDENTITY-*]]` wire protocol and the `onIdentityAsk`/`onIdentityShared` webhook.ts events it's wired into. See **Identity: share, ask, revoke**, above. |
 | `help.ts` | `encodeHelp`, `decodeHelp`, `isHelpMessage`, `HELP_REASONS` | The `[[SALT-HELP]]` marker an agent asks a person for help with, and the `HelpRequest` record. See **Show Me**, above. |
@@ -1105,8 +1111,8 @@ either side beyond exposing both tools.
 
 ## Webhook event types
 
-`createWebhookServer` routes fifteen kinds of events, each to its own
-optional callback — only implement the ones you need:
+`createWebhookServer` has 31 optional `on*` callbacks, one for each kind of
+delivery it routes; only implement the ones you need. The main ones:
 
 - **`onStopTurn(ctx)`** — a member stopped one of your turns (see **Turns**,
   above). `ctx`: `identity`, `chatId`, `agentId`, `taskId?`, `requestedBy`,

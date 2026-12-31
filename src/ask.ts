@@ -33,6 +33,7 @@ import { randomUUID } from "node:crypto";
 import type { CardBlock, SaltClient } from "./client";
 import type { AgentIdentity } from "./identities";
 import { sameId, type SaltId } from "./ids.js";
+import { throwIfTurnStopped, waitInTurn } from "./turn.js";
 
 export interface AskOptions {
   /** Button labels, one row of buttons. Omit for a free-text-only question. */
@@ -117,6 +118,7 @@ function buildBlocks(question: string, options: string[], freeText: boolean, ans
  * answer).
  */
 export async function ask(client: SaltClient, caller: AgentIdentity, chatId: SaltId, question: string, opts: AskOptions = {}): Promise<AskResult> {
+  throwIfTurnStopped(); // no new question after a member stopped the turn
   const answererId = opts.answererId;
   if (answererId == null) {
     throw new Error("ask() needs an answerer -- pass answererId, or call it from a context that has a natural default (see webhook.ts's makeAsk).");
@@ -138,6 +140,10 @@ export async function ask(client: SaltClient, caller: AgentIdentity, chatId: Sal
     }, timeoutMs);
     pendingByKey.set(key, { cardId: null, optionLabels, freeText, answererId, timer, resolve, reject });
   });
+
+  // A stop can reject the wait while the card is still being posted.
+  settle.catch(() => {});
+  const mine = pendingByKey.get(key);
 
   // Captured here, before the wait resolves (which deletes the registry
   // entry) -- this is the only place cardId is readable after that point,
@@ -168,7 +174,17 @@ export async function ask(client: SaltClient, caller: AgentIdentity, chatId: Sal
     throw err;
   }
 
-  const result = await settle;
+  // The turn ends while the person decides (queued messages, the answer included, are delivered). A Stop abandons the
+  // wait the way a timeout does: the card stays, and its buttons do nothing.
+  const result = await waitInTurn(
+    settle,
+    () => {
+      if (!mine || pendingByKey.get(key) !== mine) return;
+      clearTimeout(mine.timer);
+      pendingByKey.delete(key);
+    },
+    { onPerson: true }
+  );
   if (cardId) {
     try {
       await client.updateCard(caller.apiKey, cardId, [{ type: "section", text: question }, { type: "section", text: `Answered: ${result.answer}` }]);

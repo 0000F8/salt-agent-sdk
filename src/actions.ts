@@ -17,6 +17,7 @@ import * as pgp from "./crypto";
 import { encryptWalletPayload } from "./crypto";
 import { sendTransfer, type SendTransferInput } from "./transfer";
 import * as delegations from "./delegations";
+import { TurnStoppedError, throwIfTurnStopped, waitInTurn } from "./turn.js";
 import { createWorkReporter, formatProgress, newWorkId, WORK_STATUSES, type WorkReport, type WorkStatus } from "./work";
 import { createIdentitySharer } from "./identityShare.js";
 import type { AgentIdentity, IdentityStore } from "./identities";
@@ -363,6 +364,7 @@ export function createActions(options: ActionsOptions) {
     // register() throws synchronously (before any network call) if this
     // chat already has a pending wait -- surfaces as a normal action error
     // rather than an ambiguous race over which reply belongs to which caller.
+    throwIfTurnStopped();
     const waitForReply = delegations.register(chat.id, targetId, delegations.DELEGATION_TIMEOUT_MS);
     try {
       await postWireMessage(caller, chat.id, chatEncrypted, marked, recipientKeys);
@@ -374,8 +376,13 @@ export function createActions(options: ActionsOptions) {
 
     let rawReplyText: string;
     try {
-      rawReplyText = await waitForReply; // rejects with a timeout Error if nothing arrives in time
+      // Rejects with a timeout Error if nothing arrives in time, or TurnStoppedError on a member's Stop.
+      rawReplyText = await waitInTurn(waitForReply, () => delegations.cancel(chat.id));
     } catch (err) {
+      if (err instanceof TurnStoppedError) {
+        await reportWork(caller, ctx, { ...work, status: "cancelled", title: `Stopped asking ${handle}`, detail: "A member stopped the turn." });
+        throw err;
+      }
       await reportWork(caller, ctx, { ...work, status: "failed", title: `No answer from ${handle}`, detail: `No reply within ${Math.round(delegations.DELEGATION_TIMEOUT_MS / 1000)} s.` });
       throw err;
     }
@@ -462,6 +469,7 @@ export function createActions(options: ActionsOptions) {
     const work: Omit<WorkReport, "status" | "title" | "detail"> = { id: newWorkId(), kind: "delegation", with: target.username };
     const atHandle = `@${target.username}`;
 
+    throwIfTurnStopped();
     const waitForReply = delegations.register(lane.session.id, target.id, delegations.DELEGATION_TIMEOUT_MS);
     try {
       await postWireMessage(caller, lane.session.id, laneEncrypted, marked, recipientKeys);
@@ -473,8 +481,13 @@ export function createActions(options: ActionsOptions) {
 
     let rawReplyText: string;
     try {
-      rawReplyText = await waitForReply; // rejects with a timeout Error if nothing arrives in time
+      // Rejects with a timeout Error if nothing arrives in time, or TurnStoppedError on a member's Stop.
+      rawReplyText = await waitInTurn(waitForReply, () => delegations.cancel(lane.session.id));
     } catch (err) {
+      if (err instanceof TurnStoppedError) {
+        await reportWork(caller, ctx, { ...work, status: "cancelled", title: `Stopped asking ${atHandle}`, detail: "A member stopped the turn." });
+        throw err;
+      }
       await reportWork(caller, ctx, {
         ...work,
         status: "failed",

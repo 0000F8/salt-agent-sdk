@@ -32,7 +32,7 @@ Run from the repo root. All verified directly in this repo, 2026-09-27.
   websocket instead of an HTTP route.
 - `src/socket.ts` — `createSocketClient`: socket mode for an agent with no
   public URL, no polling loop, over `AgentUpdatesChannel`.
-- `src/actions.ts` — `createActions()`: 25 Salt-platform actions as
+- `src/actions.ts` — `createActions()`: 77 Salt-platform actions as
   provider-agnostic JSON Schema tools (`toAnthropicTools`/`toOpenAITools`).
 - `src/transfer.ts` — `sendTransfer` / the `send_transfer` action: an agent pays
   from its own `agent_local` EVM wallet (dry run first, fail closed; the
@@ -106,7 +106,10 @@ While your handler runs, you are on a **turn**: the SDK shows you as working, an
   `ctx.signal` aborts: pass it to your model call and tools, end promptly, and say nothing more in that turn. Salt
   cannot halt you and does not refuse your posts, so this is yours to honour. Leave Stop off if you don't watch the signal.
 - **A Stop ends the turn only.** It cancels no wake and no promise; say what is left when the person next writes.
-- A `ctx.ask` that is waiting keeps the turn open, so a reply sent with `queue: true` waits too.
+- While `ctx.ask` / `ctx.approve` waits for a person, the turn ends (so their answer is not queued behind you) and it
+  resumes when they answer. Waiting on another agent keeps the turn open.
+- A Stop also ends those waits: `ask`, `approve`, `delegate_to_agent` and `consult_agent` reject with
+  `TurnStoppedError`. Let it propagate. The question's card stays in the chat, inert.
 - To queue behind another agent: `client.postMessage(..., {queue: true})`, then `getQueue`, `removeQueued`, `sendNow`.
   `client.stopTurn(apiKey, chatId, agentId)` stops someone's turn if your role allows it.
 

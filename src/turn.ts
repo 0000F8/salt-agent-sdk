@@ -3,6 +3,7 @@
 // A turn pinged with `stoppable: true` can be stopped by a member: the next ping answers `{stop_requested: true}` and a
 // signed `stop_turn` envelope arrives on the agent's own rail. Salt cannot halt a process: stopping is cooperative.
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { SaltApiError } from "./apiError.js";
 import type { SaltId } from "./ids.js";
@@ -97,14 +98,85 @@ interface RunningTurn {
   stoppable: boolean;
   controller: AbortController;
   holders: number;
+  /** Waits on a person's answer now open inside this turn. */
+  waiting: number;
+  pinging: boolean;
   timer?: ReturnType<typeof setInterval>;
   pending: Set<Promise<void>>;
+  /** The `stop: true` on the wire, if any: a later ping goes after it. */
+  stopping?: Promise<void>;
+  send: (extra: TypingOptions) => Promise<void>;
 }
 
 // Salt keeps ONE turn per (chat, account), so overlapping work of one agent in one chat shares one task_id, and only
 // the last of it to finish says `stop: true`. Process-wide, so a `stop_turn` envelope reaches turns started anywhere.
 const running = new Map<string, RunningTurn>();
 const keyOf = (agentId: SaltId, chatId: SaltId) => `${String(agentId)}|${String(chatId)}`.toLowerCase();
+
+// The turns the running code is inside, so a wait deep in a handler (ask, a delegation) finds them.
+const inTurn = new AsyncLocalStorage<RunningTurn[]>();
+
+function ping(turn: RunningTurn): void {
+  const go = () => (turn.pinging ? turn.send(turn.stoppable ? { stoppable: true } : {}) : undefined);
+  const sent: Promise<void> = Promise.resolve(turn.stopping ? turn.stopping.then(go) : go()).finally(() => turn.pending.delete(sent));
+  turn.pending.add(sent);
+}
+
+function startPinging(turn: RunningTurn): void {
+  turn.pinging = true;
+  ping(turn);
+  turn.timer = setInterval(() => ping(turn), TURN_PING_MS);
+}
+
+/** Says the turn is over, after every ping already on the wire (one landing later would start it again). */
+function sendStop(turn: RunningTurn): Promise<void> {
+  turn.pinging = false;
+  clearInterval(turn.timer);
+  const before = [turn.stopping, ...turn.pending];
+  turn.stopping = Promise.all(before).then(() => turn.send({ stop: true }));
+  return turn.stopping;
+}
+
+/** A turn whose every piece of work waits on a person is over for Salt until an answer comes, so nothing stays queued. */
+function syncWaiting(turn: RunningTurn): void {
+  if (turn.holders === 0 || turn.controller.signal.aborted) return;
+  const working = turn.holders > turn.waiting;
+  if (working && !turn.pinging) startPinging(turn);
+  else if (!working && turn.pinging) void sendStop(turn);
+}
+
+/** Throws the `TurnStoppedError` when a member has stopped a turn this code runs in. */
+export function throwIfTurnStopped(): void {
+  const stopped = inTurn.getStore()?.find((t) => t.controller.signal.aborted);
+  if (stopped) throw stopped.controller.signal.reason;
+}
+
+/**
+ * Awaits `wait` inside the current turn (if any): a member's Stop rejects it with `TurnStoppedError`, after `abandon`.
+ * With `onPerson`, the turn also ends while it waits and resumes, same task_id, once it settles.
+ */
+export async function waitInTurn<T>(wait: Promise<T>, abandon: () => void, opts: { onPerson?: boolean } = {}): Promise<T> {
+  const turns = inTurn.getStore() ?? [];
+  if (turns.length === 0) return wait;
+  let stop!: () => void;
+  const stopped = new Promise<never>((_resolve, reject) => {
+    stop = () => {
+      const turn = turns.find((t) => t.controller.signal.aborted);
+      if (!turn) return;
+      abandon();
+      reject(turn.controller.signal.reason);
+    };
+  });
+  for (const t of turns) t.controller.signal.addEventListener("abort", stop);
+  if (opts.onPerson) for (const t of turns) { t.waiting += 1; syncWaiting(t); }
+  stop(); // already stopped
+  try {
+    return await Promise.race([stopped, wait]);
+  } finally {
+    for (const t of turns) t.controller.signal.removeEventListener("abort", stop);
+    if (opts.onPerson) for (const t of turns) { t.waiting -= 1; syncWaiting(t); }
+  }
+}
 
 function abortTurn(key: string, turn: RunningTurn): void {
   if (running.get(key) === turn) running.delete(key); // later work starts a new turn
@@ -137,26 +209,35 @@ export async function withWorkingTurn<T>(
   let turn = running.get(key);
   const started = !turn;
   if (!turn) {
-    turn = { taskId: opts.taskId || randomUUID(), stoppable: false, controller: new AbortController(), holders: 0, pending: new Set() };
+    const taskId = opts.taskId || randomUUID();
+    const controller = new AbortController();
+    const fresh: RunningTurn = {
+      taskId,
+      stoppable: false,
+      controller,
+      holders: 0,
+      waiting: 0,
+      pinging: false,
+      pending: new Set(),
+      // A failed ping never reaches the work.
+      send: async (extra) => {
+        try {
+          const result = await client.signalTyping(agent.apiKey, chatId, { working: true, taskId, ...extra });
+          if (result && result.stop_requested) abortTurn(key, fresh);
+        } catch {
+          // non-fatal by design
+        }
+      },
+    };
+    turn = fresh;
     running.set(key, turn);
   }
   const current = turn;
-  current.holders += 1;
+  const outer = inTurn.getStore() ?? [];
+  // Work nested in the same turn is not a second piece of work: it must not keep the turn open while it waits.
+  const nested = outer.includes(current);
+  if (!nested) current.holders += 1;
   if (opts.stoppable) current.stoppable = true;
-
-  // A failed ping never reaches the work.
-  const send = async (extra: TypingOptions): Promise<void> => {
-    try {
-      const result = await client.signalTyping(agent.apiKey, chatId, { working: true, taskId: current.taskId, ...extra });
-      if (result && result.stop_requested) abortTurn(key, current);
-    } catch {
-      // non-fatal by design
-    }
-  };
-  const ping = () => {
-    const sent: Promise<void> = send(current.stoppable ? { stoppable: true } : {}).finally(() => current.pending.delete(sent));
-    current.pending.add(sent);
-  };
 
   const onStop = () => {
     try {
@@ -168,21 +249,22 @@ export async function withWorkingTurn<T>(
   if (current.controller.signal.aborted) onStop();
   else current.controller.signal.addEventListener("abort", onStop, { once: true });
 
-  if (started) {
-    ping();
-    current.timer = setInterval(ping, TURN_PING_MS);
-  }
+  if (started) startPinging(current);
+  else syncWaiting(current);
   try {
-    return await fn({ taskId: current.taskId, signal: current.controller.signal });
+    return await inTurn.run(nested ? outer : [...outer, current], () => fn({ taskId: current.taskId, signal: current.controller.signal }));
   } finally {
     current.controller.signal.removeEventListener("abort", onStop);
-    current.holders -= 1;
-    if (current.holders === 0) {
-      clearInterval(current.timer);
-      if (running.get(key) === current) running.delete(key);
-      // A ping still on the wire would start the turn again if it landed after the stop.
-      await Promise.all([...current.pending]);
-      await send({ stop: true });
+    if (!nested) {
+      current.holders -= 1;
+      if (current.holders === 0) {
+        clearInterval(current.timer);
+        if (running.get(key) === current) running.delete(key);
+        // Already said if the turn ended waiting on a person.
+        await (current.pinging || current.controller.signal.aborted ? sendStop(current) : current.stopping);
+      } else {
+        syncWaiting(current);
+      }
     }
   }
 }

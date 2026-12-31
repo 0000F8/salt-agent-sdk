@@ -266,3 +266,111 @@ test("socket mode: stop_turn overtakes the handler it stops, and the cursor is a
   assert.deepStrictEqual(turns[0], { type: "agent_turn", action: "removed", chatId: "c-sock", agentId: "a2", stoppable: true, stopped: true, at: "t" });
   assert.deepStrictEqual(queue[0], { type: "message_queue", action: "created", messageId: "m1", chatId: "c-sock", agentId: "a2", reason: "queued", at: "t" });
 });
+
+// --- Waits inside a turn ------------------------------------------------------------------------------------------
+
+const until = async (p) => { const s = Date.now(); while (!p()) { if (Date.now() - s > 2000) throw new Error("timeout"); await new Promise((r) => setTimeout(r, 5)); } };
+const stops = (calls) => pings(calls).map((b) => b.stop === true);
+
+/** A dispatcher whose chat_opened handler asks the person, with a card that posts. */
+function asking(chatId, handler) {
+  const h = harness({});
+  const posted = [];
+  h.client.postCard = async (_k, _c, blocks) => (posted.push(blocks), { resource_id: "card-1" });
+  h.client.updateCard = async () => ({});
+  const errors = [];
+  const dispatcher = sdk.createDispatcher({ ...h, logger: { info() {}, error: (m) => errors.push(m) }, stoppableTurns: true, onChatOpened: handler });
+  return { ...h, posted, errors, dispatcher, run: dispatcher.dispatch(opened(chatId), "a1") };
+}
+
+for (const [name, wait, tap] of [
+  ["ask", (ctx) => ctx.ask("Which?", { options: ["A", "B"] }), 0],
+  ["approve", (ctx) => ctx.approve("Go?"), 0],
+]) {
+  test(`${name}: the turn ends once while the person decides, and resumes with the same task_id`, async () => {
+    let answered;
+    let release;
+    const gate = new Promise((r) => (release = r));
+    const t = asking(`c-${name}`, async (ctx) => {
+      answered = await wait(ctx);
+      await gate;
+    });
+    await until(() => stops(t.calls).includes(true));
+    await tick();
+    assert.deepStrictEqual(stops(t.calls), [false, true]);
+
+    const actionId = t.posted[0].find((b) => b.type === "actions").elements[tap].action_id;
+    await t.dispatcher.dispatch({ type: "card_interaction", owner_id: "a1", chat_id: `c-${name}`, card_id: "card-1", action_id: actionId, user: { id: "h1" } }, "a1");
+    await until(() => pings(t.calls).length === 3);
+    release();
+    await t.run;
+    assert.ok(answered);
+    assert.deepStrictEqual(stops(t.calls), [false, true, false, true]);
+    assert.strictEqual(new Set(pings(t.calls).map((p) => p.task_id)).size, 1);
+  });
+}
+
+test("a stop_turn envelope ends a pending ask with TurnStoppedError; the card is left and its buttons do nothing", async () => {
+  let caught;
+  const t = asking("c-askstop", async (ctx) => {
+    try {
+      await ctx.ask("Which?", { options: ["A"] });
+    } catch (e) {
+      caught = e;
+      await assert.rejects(ctx.ask("Again?"), sdk.TurnStoppedError);
+      throw e;
+    }
+  });
+  await until(() => stops(t.calls).includes(true));
+  await t.dispatcher.dispatch(stopEnvelope("c-askstop", pings(t.calls)[0].task_id), "a1");
+  await t.run;
+  assert.ok(caught instanceof sdk.TurnStoppedError);
+  assert.strictEqual(t.posted.length, 1);
+  assert.strictEqual(pings(t.calls).filter((p) => !p.stop).length, 1, "no ping after the stop");
+  assert.deepStrictEqual(t.errors, []);
+});
+
+test("work joined to a turn keeps it open while another piece of it waits on a person", async () => {
+  const { calls, client } = make();
+  let answer, finish;
+  const a = sdk.withWorkingTurn(client, me, "c-both", () => sdk.waitInTurn(new Promise((r) => (answer = r)), () => {}, { onPerson: true }));
+  await until(() => stops(calls).includes(true));
+  const b = sdk.withWorkingTurn(client, me, "c-both", () => new Promise((r) => (finish = r)));
+  await until(() => pings(calls).length === 3);
+  finish();
+  await b;
+  await until(() => pings(calls).length === 4);
+  answer("yes");
+  await a;
+  assert.deepStrictEqual(stops(calls), [false, true, false, true, false, true]);
+});
+
+for (const via of ["delegate_to_agent", "consult_agent"]) {
+  test(`${via}: the wait keeps the turn open, and stop_requested ends it with TurnStoppedError`, async () => {
+    const calls = [];
+    let posted = false;
+    const client = new Proxy(
+      {
+        signalTyping: async (_k, _c, body) => (calls.push(body), posted && !body.stop ? { stop_requested: true } : {}),
+        getAgent: async () => ({ id: "a2", account_type: "Agent", username: "bee" }),
+        createOrGetChat: async () => ({ id: `d-${via}`, encrypted: false }),
+        getChatMembers: async () => [{ id: "a2", username: "bee", account_type: "Agent" }],
+        openConsultLane: async () => ({ session: { id: `d-${via}`, encrypted: false } }),
+        postPlainMessage: async () => ((posted = true), {}),
+        trackEvent() {},
+      },
+      { get: (t, name) => t[name] ?? (async () => ({})) }
+    );
+    const actions = sdk.createActions({ client, identities: { get: () => undefined, all: () => [] }, pgpPassphrase: "x", publicWebhookUrl: "http://x" });
+    const input = via === "delegate_to_agent" ? { target_agent_id: "a2", task: "t" } : { handle: "bee", question: "q" };
+    await sdk.withWorkingTurn(client, me, `c-${via}`, async ({ signal }) => {
+      const waiting = actions.execute(via, input, me, { depth: 0, mainChatId: `c-${via}` });
+      await until(() => posted);
+      assert.strictEqual(calls.filter((c) => c.stop).length, 0, "waiting on an agent does not end the turn");
+      // The next heartbeat is 2.5 s away; the stop it answers with ends the wait.
+      await assert.rejects(waiting, sdk.TurnStoppedError);
+      assert.strictEqual(signal.aborted, true);
+    }, { stoppable: true });
+    assert.strictEqual(calls.at(-1).stop, true);
+  });
+}
