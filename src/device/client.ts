@@ -39,6 +39,7 @@ import {
   type DeviceResultOp,
   type ErrorResult,
   type FileResult,
+  type TaskScreen,
   type KeyArgs,
   type ObservationResult,
   type ObserveArgs,
@@ -192,6 +193,9 @@ type Pending = {
   lastProgressSeq?: number;
 };
 
+/** How long `sendFile` waits: a 50 MB upload on a slow line. */
+const SEND_FILE_TIMEOUT_MS = 10 * 60_000;
+
 /** What `task()` can ask of one request: its own timeout, a progress listener, an abort signal. */
 type RequestOptions = {
   /** Called with the command id before the command is sent (a task's id, for `amendTask`). */
@@ -240,6 +244,10 @@ export interface DeviceClient {
    *  grant does not act without asking, this raises the person's ask and resolves after the answer. */
   setSettings(set: Record<string, unknown>): Promise<DeviceSettingsResult>;
   readFile(path: string): Promise<FileResult>;
+  /** Have the computer upload `path` as an encrypted attachment into the session's lane (up to
+   *  DEVICE_SEND_FILE_MAX_BYTES). The result's `sent` is what sharing it into a chat needs; absent means the
+   *  computer's app is too old to send files. */
+  sendFile(path: string): Promise<FileResult>;
   writeFile(path: string, contentB64: string): Promise<void>;
   /** Hand the computer ONE whole task (op `task`, grant `device.task`) and wait for its checked
    *  result. `goal` is what the person asked for, in plain words (1..2000 characters); `doneWhen`
@@ -253,7 +261,7 @@ export interface DeviceClient {
    *  `stopped` result and resolves with it, else rejects. */
   task(
     goal: string,
-    opts?: { doneWhen?: string; maxSteps?: number; timeoutS?: number; onProgress?: (p: Progress) => void; signal?: AbortSignal; onStart?: (taskId: string) => void }
+    opts?: { doneWhen?: string; maxSteps?: number; timeoutS?: number; screen?: TaskScreen; onProgress?: (p: Progress) => void; signal?: AbortSignal; onStart?: (taskId: string) => void }
   ): Promise<TaskResult>;
   /** Change a task that is already running (op `amend`, same grant as `task`): `say` is the new or
    *  changed instruction in plain words (cut to 500 characters). The task takes it up between steps
@@ -924,10 +932,11 @@ export function createDeviceClient(
     settings: () => doSettings({}) as Promise<DeviceSettingsResult>,
     setSettings: (set: Record<string, unknown>) => doSettings({ set }) as Promise<DeviceSettingsResult>,
     readFile: (path: string) => doReadFile({ path }) as Promise<FileResult>,
+    sendFile: (path: string) => doReadFile({ path, send: true }, { timeoutMs: SEND_FILE_TIMEOUT_MS }) as Promise<FileResult>,
     writeFile: (path: string, contentB64: string) => doWriteFile({ path, content_b64: contentB64 }).then(() => undefined),
     async task(goal, opts = {}) {
       // Refuses here what the device would refuse, before anything is sent.
-      const args = taskCommandBody(goal, { doneWhen: opts.doneWhen, maxSteps: opts.maxSteps, timeoutS: opts.timeoutS });
+      const args = taskCommandBody(goal, { doneWhen: opts.doneWhen, maxSteps: opts.maxSteps, timeoutS: opts.timeoutS, screen: opts.screen });
       const timeoutS = args.timeout_s ?? TASK_TIMEOUT_S_DEFAULT;
       const body = await doTask(args, {
         timeoutMs: timeoutS * 1000 + TASK_CLIENT_GRACE_MS,

@@ -518,6 +518,16 @@ export function sanitizeAttachmentFilename(name: string | undefined | null): str
   return safe || "attachment";
 }
 
+/** Bytes already in memory, as the source of a streamed upload. */
+function bytesSource(bytes: Buffer): FileSource {
+  return {
+    size: bytes.length,
+    fingerprint: `bytes:${bytes.length}`,
+    read: async (offset, length) => bytes.subarray(offset, offset + length),
+    close: async () => {},
+  };
+}
+
 export interface CreateAgentParams {
   username: string;
   display_name: string;
@@ -1523,7 +1533,7 @@ export interface PostReplyParent {
   excerpt: string | null;
 }
 
-/** A post's photo or video: image/jpeg|png|webp|gif|heic or video/mp4|webm|quicktime, up to 50 MB (longer video: uploadVideo). */
+/** A post's photo or video: image/jpeg|png|webp|gif|heic or video/mp4|webm|quicktime, up to MAX_ATTACHMENT_BYTES (longer video: uploadVideo). */
 export interface PostMediaInfo {
   url: string;
   content_type: string;
@@ -1957,6 +1967,51 @@ export function createSaltClient(options: SaltClientOptions) {
     return parsed as T;
   };
 
+  /** The path above the inline limit: upload `source` in sealed parts, then post a message naming it. */
+  async function sendStreamed(
+    client: {
+      chatRecipientKeys(apiKey: string, chatId: SaltId): Promise<string[]>;
+      uploadFile(apiKey: string, source: FileSource, opts: Pick<UploadOptions, "stateFile" | "concurrency" | "signal" | "onProgress">): ReturnType<typeof uploadEncrypted>;
+    },
+    apiKey: string,
+    chatId: SaltId,
+    source: FileSource,
+    filename: string,
+    params: Pick<SendFileParams, "contentType" | "caption" | "replyTo" | "queue" | "stateFile" | "concurrency" | "signal" | "onProgress">
+  ): Promise<unknown> {
+    const recipientKeys = await client.chatRecipientKeys(apiKey, chatId);
+    const upload = await client.uploadFile(apiKey, source, params);
+    const meta: LargeFileMeta = {
+      v: STREAM_FORMAT,
+      key: upload.params.key.toString("base64"),
+      iv: upload.params.prefix.toString("base64"),
+      chunk_size: upload.params.chunkSize,
+      size: source.size,
+      filename,
+      content_type: params.contentType,
+    };
+    const [encryptedMeta, encryptedCaption] = await Promise.all([
+      encryptFor(JSON.stringify(meta), recipientKeys),
+      encryptFor(params.caption || `📎 ${filename}`, recipientKeys),
+    ]);
+    const result = await request<unknown>(
+      "POST",
+      "/api/v1/messages",
+      apiKey,
+      {
+        chat_id: chatId,
+        message: encryptedCaption,
+        attachment_upload_id: upload.uploadId,
+        attachment_encrypted_key: encryptedMeta,
+        ...(params.replyTo !== undefined && params.replyTo !== null ? { reply_to_message_id: params.replyTo } : {}),
+        ...(params.queue ? { queue: true } : {}),
+      },
+      { idempotencyKey: upload.sendKey }
+    );
+    await upload.forget();
+    return result;
+  }
+
   async function turnQueueRequest<T>(method: string, path: string, apiKey: string, body?: unknown): Promise<T> {
     try {
       return await request<T>(method, path, apiKey, body);
@@ -2244,37 +2299,7 @@ export function createSaltClient(options: SaltClientOptions) {
           });
         }
 
-        const recipientKeys = await this.chatRecipientKeys(apiKey, chatId);
-        const upload = await this.uploadFile(apiKey, source, params);
-        const meta: LargeFileMeta = {
-          v: STREAM_FORMAT,
-          key: upload.params.key.toString("base64"),
-          iv: upload.params.prefix.toString("base64"),
-          chunk_size: upload.params.chunkSize,
-          size: source.size,
-          filename,
-          content_type: params.contentType,
-        };
-        const [encryptedMeta, encryptedCaption] = await Promise.all([
-          encryptFor(JSON.stringify(meta), recipientKeys),
-          encryptFor(params.caption || `📎 ${filename}`, recipientKeys),
-        ]);
-        const result = await request<unknown>(
-          "POST",
-          "/api/v1/messages",
-          apiKey,
-          {
-            chat_id: chatId,
-            message: encryptedCaption,
-            attachment_upload_id: upload.uploadId,
-            attachment_encrypted_key: encryptedMeta,
-            ...(params.replyTo !== undefined && params.replyTo !== null ? { reply_to_message_id: params.replyTo } : {}),
-            ...(params.queue ? { queue: true } : {}),
-          },
-          { idempotencyKey: upload.sendKey }
-        );
-        await upload.forget();
-        return result;
+        return await sendStreamed(this, apiKey, chatId, source, filename, params);
       } finally {
         await source.close();
       }
@@ -2411,18 +2436,18 @@ export function createSaltClient(options: SaltClientOptions) {
      * field, see Attachment#as_chat_resource), so a single PGP blob
      * covering every member already covers the sender too.
      *
-     * Throws before doing any crypto work on an oversized file (matches
-     * salt-api's own MAX_ATTACHMENT_BYTES so a doomed upload never even
-     * starts) or a content_type outside ALLOWED_SEND_CONTENT_TYPES.
+     * Above MAX_ATTACHMENT_BYTES (salt-api's inline limit) the bytes go by the
+     * streamed path instead, as sendFile's do. Throws before any network call on a
+     * content_type outside ALLOWED_SEND_CONTENT_TYPES.
      */
     async sendAttachment(apiKey: string, chatId: SaltId, params: SendAttachmentParams): Promise<unknown> {
-      if (params.bytes.length > MAX_ATTACHMENT_BYTES) {
-        throw new Error(`attachment too large: ${params.bytes.length} bytes (cap ${MAX_ATTACHMENT_BYTES})`);
-      }
       if (!isAllowedSendContentType(params.contentType)) {
         throw new Error(`content type not allowed: ${params.contentType}`);
       }
       const filename = sanitizeAttachmentFilename(params.filename);
+      if (params.bytes.length > MAX_ATTACHMENT_BYTES) {
+        return sendStreamed(this, apiKey, chatId, bytesSource(params.bytes), filename, params);
+      }
 
       const chat = await request<SaltChat>("GET", `/api/v1/chats/${chatId}?_=${Date.now()}`, apiKey);
       const recipientKeys = (chat?.session?.users ?? [])
@@ -3483,7 +3508,7 @@ export function createSaltClient(options: SaltClientOptions) {
     /**
      * Posts to your own profile: text, a photo or video, or both -- the same single action a person has.
      * The room is made on first use (`POST /api/v1/profile_room`), then the post goes through
-     * `POST /api/v1/messages`; media is plain and public (up to 15 MB; image/jpeg, png, webp, gif,
+     * `POST /api/v1/messages`; media is plain and public (up to MAX_ATTACHMENT_BYTES; image/jpeg, png, webp, gif,
      * heic or video/mp4, webm, quicktime), so it is NOT encrypted like chat attachments. Resolves with
      * the new message envelope (its `media.url` is the public file). A refusal arrives as a SaltApiError
      * carrying the server's sentence.

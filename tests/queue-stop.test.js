@@ -67,6 +67,54 @@ test("stop_requested aborts the signal with TurnStoppedError, calls onStop, and 
   assert.deepStrictEqual(pings(calls).map((b) => [b.stoppable, b.stop]), [[true, undefined], [undefined, true]]);
 });
 
+test("a stopped turn keeps pinging the same task_id until its work ends, then says stop once", async () => {
+  const { calls, client } = make((_p, body) => (body.stop ? [200] : [200, { stop_requested: true }]));
+  let end;
+  const run = sdk.withWorkingTurn(client, me, "c-stopping", () => new Promise((r) => (end = r)), { stoppable: true, taskId: "t1" });
+  await new Promise((r) => setTimeout(r, 2600)); // the second ping goes out 2.5 s after the Stop
+  assert.deepStrictEqual(pings(calls).map((b) => [b.task_id, b.stop]), [["t1", undefined], ["t1", undefined]]);
+  assert.strictEqual(sdk.stopRunningTurn("a1", "c-stopping"), false, "already stopped");
+  end();
+  await run;
+  assert.deepStrictEqual(pings(calls).map((b) => b.stop), [undefined, undefined, true]);
+});
+
+test("work after a Stop is a new turn: the stopped one stops pinging but still says stop", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
+  const { calls, client } = make();
+  let endOld, endNew;
+  const old = sdk.withWorkingTurn(client, me, "c-next", () => new Promise((r) => (endOld = r)), { taskId: "old" });
+  await tick();
+  sdk.stopRunningTurn("a1", "c-next");
+  const next = sdk.withWorkingTurn(client, me, "c-next", () => new Promise((r) => (endNew = r)), { taskId: "new" });
+  await tick();
+  t.mock.timers.tick(2500);
+  await tick();
+  assert.deepStrictEqual(pings(calls).map((b) => b.task_id), ["old", "new", "new"]);
+  endOld();
+  await old;
+  assert.deepStrictEqual([pings(calls).at(-1).task_id, pings(calls).at(-1).stop], ["old", true]);
+  endNew();
+  await next;
+  assert.deepStrictEqual([pings(calls).at(-1).task_id, pings(calls).at(-1).stop], ["new", true]);
+});
+
+test("a stopped turn whose work never returns stops pinging before Salt forgets the Stop", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
+  const { calls, client } = make();
+  let end;
+  const run = sdk.withWorkingTurn(client, me, "c-hung", () => new Promise((r) => (end = r)));
+  await tick();
+  sdk.stopRunningTurn("a1", "c-hung");
+  for (let i = 0; i < 80; i++) { t.mock.timers.tick(2500); await tick(); }
+  const sent = pings(calls).length;
+  assert.ok(sent >= 68 && sent <= 70, `${sent} pings in 170 s`);
+  end();
+  await run;
+  assert.strictEqual(pings(calls).length, sent + 1);
+  assert.strictEqual(pings(calls).at(-1).stop, true);
+});
+
 test("overlapping work in one chat is one turn: one task_id, one stop at the end", async () => {
   const { calls, client } = make();
   let release;

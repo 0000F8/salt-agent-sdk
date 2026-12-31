@@ -122,14 +122,10 @@ test("sendAttachment defaults the caption to '📎 <sanitized filename>', matchi
   assert.strictEqual(JSON.parse(metaJson).filename, "passwd");
 });
 
-test("sendAttachment refuses an oversized file and a disallowed content type before touching the network", async () => {
+test("sendAttachment refuses a disallowed content type before touching the network", async () => {
   const fetchImpl = recordingFetch(() => jsonResponse(200, { session: { users: [] } }));
   const client = sdk.createSaltClient({ host: "https://salt.test", fetchImpl });
 
-  await assert.rejects(
-    () => client.sendAttachment("k", "chat-1", { bytes: Buffer.alloc(sdk.MAX_ATTACHMENT_BYTES + 1), filename: "big.bin", contentType: "application/octet-stream" }),
-    /too large/
-  );
   await assert.rejects(
     () => client.sendAttachment("k", "chat-1", { bytes: Buffer.from("x"), filename: "run.exe", contentType: "application/x-msdownload" }),
     /content type not allowed/

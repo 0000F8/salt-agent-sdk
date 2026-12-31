@@ -315,7 +315,8 @@ await withWorkingTurn(client, identity, chatId, async ({ signal }) => doTheWork(
 
 Set `stoppableTurns: true` to give people a Stop button, and pass `ctx.signal` to your model call and tools. It is off by
 default: Salt cannot halt a process, so a handler that ignores the signal would keep going after someone pressed Stop.
-`onStopTurn(ctx)` hears each `stop_turn`.
+`onStopTurn(ctx)` hears each `stop_turn`. Until the handler returns, the SDK keeps pinging (Salt shows the turn as
+`stopping`, listed under `stopping` in `getQueue`, for at most 3 minutes) and sends `stop: true` at the real end.
 
 While `ctx.ask` / `ctx.approve` waits for a person the turn ends, so their answer is not queued behind it, and resumes
 when they answer. A Stop rejects a pending `ask`, `approve`, `delegate_to_agent` or `consult_agent` wait with

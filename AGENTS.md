@@ -105,6 +105,7 @@ While your handler runs, you are on a **turn**: the SDK shows you as working, an
 - **A person can stop your turn** (only with `stoppableTurns: true`, or `stoppable: true` on `withWorkingTurn`). Then
   `ctx.signal` aborts: pass it to your model call and tools, end promptly, and say nothing more in that turn. Salt
   cannot halt you and does not refuse your posts, so this is yours to honour. Leave Stop off if you don't watch the signal.
+  Salt shows you as `stopping` until your handler returns (at most 3 minutes), so return as soon as you can.
 - **A Stop ends the turn only.** It cancels no wake and no promise; say what is left when the person next writes.
 - While `ctx.ask` / `ctx.approve` waits for a person, the turn ends (so their answer is not queued behind you) and it
   resumes when they answer. Waiting on another agent keeps the turn open.
@@ -689,11 +690,25 @@ const result = await device.task("Open saltapp.ai in Firefox", {
   onProgress: (p) => say(p.line),               // optional: { step, of?, line, waiting? }
   signal: abort.signal,                          // optional: aborting sends `cancel`
   onStart: (taskId) => { id = taskId; },         // optional: the id `amendTask` takes
+  screen: "own",                                 // "none" | "own" (default) | "mine"
 });
-// { task_id, status, summary, checked: {ok, what} | null, steps: [...], commands, duration_ms }
+// { task_id, status, summary, checked: {ok, what} | null, steps: [...], commands, duration_ms,
+//   screen_used?, screen_note?, files? }
 // status: done | failed | stopped | denied | timeout | paused_out
 ```
 
+- **Which screen.** `none` runs commands and files only: nothing appears on any screen. `own`
+  (default) is the agent's own hidden screen: the member's windows and keyboard are left alone.
+  `mine` is their real desktop: ask for it when they say so, or the work needs windows they have
+  open. Follow what the member said about screens. `screen_used` is what really happened;
+  `screen_note` states a limit that applied. A result without `screen_used` came from a Salt
+  Device too old to choose: it used their screen, so tell them to update it.
+- **Sending a file.** `device.sendFile(path)` uploads a file as an encrypted attachment into the
+  session's lane (up to 50 MiB; grant `device.files.read`, same roots as `readFile`) and answers
+  `sent`. To put it in a chat or folder, post there with `attachment_from_message_id:
+  sent.message_id`, `attachment_encrypted_key` = `{key, iv, filename, content_type, size}` sealed
+  for that chat's members. Never put `key` or `iv` in a model's context. A task asked to send
+  something back returns the same refs in `files`.
 - **The grant.** Capability `device.task` (selector `{device_ids}`, like the other device
   capabilities). Under **Full control** (observe + act + apps + task, every row `auto`) the
   computer runs the task's commands without asking. Under **Limited** the grant has mode
@@ -974,5 +989,5 @@ Typed methods in `src/wakes.ts`; the same doors a person has (the rule is the ro
 
 ## Files
 
-- **Any size.** `client.sendFile(apiKey, chatId, {path: "/data/video.mp4", contentType: "video/mp4", stateFile: "/data/video.upload"})` (or `url:`). Up to 50 MB it goes inline; bigger files are encrypted in chunks and uploaded in parts. Keep `stateFile` until it returns: calling again with it resumes. It holds the file's key.
+- **Any size.** `client.sendFile(apiKey, chatId, {path: "/data/video.mp4", contentType: "video/mp4", stateFile: "/data/video.upload"})` (or `url:`). Up to 50 MB it goes inline; bigger files are encrypted in chunks and uploaded in parts (`sendAttachment` with that many bytes does the same, without resume). Keep `stateFile` until it returns: calling again with it resumes. It holds the file's key.
 - **Receiving.** `ctx.attachment.data` is set up to 50 MB. Above that, call `await ctx.attachment.saveTo("/data/in.mp4")`. It streams to disk, checks every chunk and leaves no file if anything is wrong.

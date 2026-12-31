@@ -158,6 +158,22 @@ test("sendFile streams a big file in parts, posts a reference, and only members 
   assert.deepStrictEqual(fs.readdirSync(dir).sort(), ["out", "video.mp4"]);
 });
 
+test("sendAttachment above the inline limit takes the streamed path by itself", async () => {
+  const human = await keypair();
+  const server = fakeServer({ members: [{ id: "h", public_key: human.publicKey }] });
+  const client = sdk.createSaltClient({ host: "https://salt.test", fetchImpl: server.fetch });
+  const bytes = crypto.randomBytes(sdk.MAX_ATTACHMENT_BYTES + 1);
+
+  await client.sendAttachment("k", "chat-1", { bytes, filename: "big.bin", contentType: "application/octet-stream" });
+
+  const post = server.messages[0].body;
+  assert.strictEqual(post.attachment, undefined);
+  assert.strictEqual(post.attachment_upload_id, "up-1");
+  const meta = await sdk.decryptAttachmentMeta(post.attachment_encrypted_key, human.privateKey, "pw");
+  assert.deepStrictEqual([meta.v, meta.size, meta.filename], [sdk.STREAM_FORMAT, bytes.length, "big.bin"]);
+  assert.strictEqual(server.object.length, sdk.streamCiphertextLength(bytes.length, meta.chunk_size));
+});
+
 test("a stopped process resumes from its state file and sends only the missing parts", async () => {
   const dir = tmp();
   const file = writeFile(dir, 10 * CHUNK);
