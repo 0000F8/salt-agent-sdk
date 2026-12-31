@@ -1482,7 +1482,7 @@ export interface PostReplyParent {
   excerpt: string | null;
 }
 
-/** A post's photo or video: image/jpeg|png|webp|gif|heic or video/mp4|webm|quicktime, up to 15 MB. */
+/** A post's photo or video: image/jpeg|png|webp|gif|heic or video/mp4|webm|quicktime, up to MAX_ATTACHMENT_BYTES. */
 export interface PostMediaInfo {
   url: string;
   content_type: string;
@@ -3324,7 +3324,7 @@ export function createSaltClient(options: SaltClientOptions) {
     /**
      * Posts to your own profile: text, a photo or video, or both -- the same single action a person has.
      * The room is made on first use (`POST /api/v1/profile_room`), then the post goes through
-     * `POST /api/v1/messages`; media is plain and public (up to 15 MB; image/jpeg, png, webp, gif,
+     * `POST /api/v1/messages`; media is plain and public (up to MAX_ATTACHMENT_BYTES; image/jpeg, png, webp, gif,
      * heic or video/mp4, webm, quicktime), so it is NOT encrypted like chat attachments. Resolves with
      * the new message envelope (its `media.url` is the public file). A refusal arrives as a SaltApiError
      * carrying the server's sentence.
