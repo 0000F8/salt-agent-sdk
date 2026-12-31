@@ -304,6 +304,20 @@ webhook path does; replay protection is the resume cursor plus a
 persistent per-agent delivery-id dedupe set, not the signature's own
 timestamp — both default to the same `~/.salt/agents/<agentId>/` files.
 
+## Turns: queued messages and Stop
+
+The SDK wraps each handler in a turn: it pings "working" every 2.5 s and sends `stop: true` when the handler ends, which
+delivers any message queued behind it. For work you start yourself:
+
+```ts
+await withWorkingTurn(client, identity, chatId, async ({ signal }) => doTheWork(signal), { stoppable: true });
+```
+
+Set `stoppableTurns: true` to give people a Stop button, and pass `ctx.signal` to your model call and tools. It is off by
+default: Salt cannot halt a process, so a handler that ignores the signal would keep going after someone pressed Stop.
+`onStopTurn(ctx)` hears each `stop_turn`. Client calls: `getQueue`, `removeQueued`, `sendNow`, `stopTurn`, and
+`postMessage(..., { queue: true })`; refusals throw `TurnQueueError` with `reason`.
+
 ## `ctx.ask` / `ctx.approve`: a quick question, inline
 
 Sometimes an agent needs a person's word before it continues — one more
@@ -1094,6 +1108,9 @@ either side beyond exposing both tools.
 `createWebhookServer` routes fifteen kinds of events, each to its own
 optional callback — only implement the ones you need:
 
+- **`onStopTurn(ctx)`** — a member stopped one of your turns (see **Turns**,
+  above). `ctx`: `identity`, `chatId`, `agentId`, `taskId?`, `requestedBy`,
+  `reason`, `aborted`.
 - **`onMessage(ctx)`** — an ordinary chat message this identity should
   reply to. `ctx`: `identity`, `chatId`, `senderId`, `sender`, `text`,
   `encrypted` (false for an open-room delivery — see below — true for an

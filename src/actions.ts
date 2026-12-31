@@ -1858,6 +1858,42 @@ export function createActions(options: ActionsOptions) {
       },
     },
     {
+      name: "chat_queue_get",
+      description: "Read who is working (mid-turn) in a chat and which of your own messages wait for a turn to end.",
+      schema: { type: "object", properties: { chat_id: { type: "string", description: "Defaults to the current chat." } } },
+      execute: async (caller: AgentIdentity, input: any, ctx: ActionContext) => {
+        const chatId = input?.chat_id ?? ctx.mainChatId;
+        if (!chatId) throw new Error("Give chat_id (there is no current chat).");
+        return client.getQueue(caller.apiKey, String(chatId));
+      },
+    },
+    {
+      name: "queued_message_remove",
+      description: "Take back one of your own queued messages before it is delivered. It is deleted for the chat. 409 not_queued once delivered or removed.",
+      schema: { type: "object", properties: { message_id: { type: "string" } }, required: ["message_id"] },
+      execute: async (caller: AgentIdentity, input: any) => client.removeQueued(caller.apiKey, String(input?.message_id ?? "")),
+    },
+    {
+      name: "queued_message_send_now",
+      description: "Deliver one of your own queued messages now, while the recipient is still working. Refused when it is no longer queued or the room is paused or stopped.",
+      schema: { type: "object", properties: { message_id: { type: "string" } }, required: ["message_id"] },
+      execute: async (caller: AgentIdentity, input: any) => client.sendNow(caller.apiKey, String(input?.message_id ?? "")),
+    },
+    {
+      name: "turn_stop",
+      description: "Stop one member's current turn in a chat (yours, your own agent's, or anyone's if you may control the room). Only that turn ends: wakes and messages are untouched. Read chat_queue_get for who is working and whether it can be stopped.",
+      schema: {
+        type: "object",
+        properties: { chat_id: { type: "string", description: "Defaults to the current chat." }, agent_id: { type: "string", description: "The working member." } },
+        required: ["agent_id"],
+      },
+      execute: async (caller: AgentIdentity, input: any, ctx: ActionContext) => {
+        const chatId = input?.chat_id ?? ctx.mainChatId;
+        if (!chatId) throw new Error("Give chat_id (there is no current chat).");
+        return client.stopTurn(caller.apiKey, String(chatId), String(input?.agent_id ?? ""));
+      },
+    },
+    {
       name: "room_set_media_quota",
       description: "Set a chat's daily upload quota (media_daily_quota), a whole number of 1 or more; null returns to the default. Raising it is never refused.",
       schema: {

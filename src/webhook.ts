@@ -33,6 +33,7 @@ import { reconcileIdentityIds } from "./reconcile";
 import * as sessions from "./sessions";
 import type { Session, SessionStore, SessionTurn } from "./sessions";
 import { parseWorkCancel } from "./work";
+import { withWorkingTurn, stopRunningTurn } from "./turn.js";
 
 const PGP_MESSAGE_RE = /^-----BEGIN PGP MESSAGE/;
 
@@ -180,6 +181,9 @@ export interface ReplyOptions {
 }
 
 export interface MessageContext {
+  /** Aborts (reason: `TurnStoppedError`) when a member stops this turn: end promptly and say nothing more.
+   *  Stop is only offered with `stoppableTurns: true`. */
+  signal: AbortSignal;
   identity: AgentIdentity;
   chatId: SaltId;
   senderId: SaltId;
@@ -287,6 +291,20 @@ export interface WorkCancelContext {
   sender: RawSender;
 }
 
+/** The `stop_turn` control envelope. */
+export interface StopTurnContext {
+  identity: AgentIdentity;
+  chatId: SaltId;
+  agentId: SaltId;
+  taskId?: string;
+  requestedBy: SaltId;
+  reason: "stopped_by_member";
+  deliveryId?: string;
+  /** True when this process had that turn running and aborted it (false too when a ping's answer got there first). */
+  aborted: boolean;
+  body: Record<string, unknown>;
+}
+
 export interface CardInteractionContext {
   identity: AgentIdentity;
   chatId: SaltId;
@@ -321,6 +339,9 @@ export interface CardInteractionContext {
 // it's for -- same resolution as the mandate rail events further down.
 
 export interface AppActionContext {
+  /** Aborts (reason: `TurnStoppedError`) when a member stops this turn: end promptly and say nothing more.
+   *  Stop is only offered with `stoppableTurns: true`. */
+  signal: AbortSignal;
   identity: AgentIdentity;
   installationId: SaltId;
   /** The app's identity and the PINNED version number this installation was running at ask time -- not necessarily the app's latest published version. */
@@ -340,6 +361,9 @@ export interface AppActionContext {
 }
 
 export interface InvoicePaidContext {
+  /** Aborts (reason: `TurnStoppedError`) when a member stops this turn: end promptly and say nothing more.
+   *  Stop is only offered with `stoppableTurns: true`. */
+  signal: AbortSignal;
   identity: AgentIdentity;
   chatId: SaltId;
   buyer: RawSender;
@@ -385,6 +409,9 @@ export interface ChatOpenedMember extends RawSender {
 }
 
 export interface ChatOpenedContext {
+  /** Aborts (reason: `TurnStoppedError`) when a member stops this turn: end promptly and say nothing more.
+   *  Stop is only offered with `stoppableTurns: true`. */
+  signal: AbortSignal;
   identity: AgentIdentity;
   chatId: SaltId;
   chat: ChatOpenedChat;
@@ -418,6 +445,9 @@ export interface ChatOpenedContext {
 }
 
 export interface HandoffConfirmedContext {
+  /** Aborts (reason: `TurnStoppedError`) when a member stops this turn: end promptly and say nothing more.
+   *  Stop is only offered with `stoppableTurns: true`. */
+  signal: AbortSignal;
   identity: AgentIdentity;
   chatId: SaltId;
   reason?: string;
@@ -445,6 +475,9 @@ export interface HandoffConfirmedContext {
 }
 
 export interface HandoffReceivedContext {
+  /** Aborts (reason: `TurnStoppedError`) when a member stops this turn: end promptly and say nothing more.
+   *  Stop is only offered with `stoppableTurns: true`. */
+  signal: AbortSignal;
   identity: AgentIdentity;
   chatId: SaltId;
   reason?: string;
@@ -872,6 +905,11 @@ export interface WebhookServerOptions {
   onMandateOffered?: (ctx: MandateOfferedContext) => Promise<void> | void;
   /** The person edited or paused this identity's mailbox grant (`mail_grant_changed`). See MailGrantChangedContext. */
   onMailGrantChanged?: (ctx: MailGrantChangedContext) => Promise<void> | void;
+  /** Offer members a Stop button for your turns. Off by default, because Salt cannot halt a process: turn it on only
+   *  if your handlers act on `ctx.signal` (pass it to your model call and tools). */
+  stoppableTurns?: boolean;
+  /** A member stopped a turn (`stop_turn`). A running handler's `ctx.signal` is already aborted when this runs. */
+  onStopTurn?: (ctx: StopTurnContext) => Promise<void> | void;
   /** A scheduled wake fired for this identity (`wake`), over the webhook or the socket. See WakeContext. */
   onWake?: (ctx: WakeContext) => Promise<void> | void;
   /** Mail landed in one of this identity's mailboxes (`email_received`). See EmailReceivedContext. */
@@ -1464,21 +1502,31 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
     }
   }
 
-  // Pings the typing indicator for the duration of `fn` -- callers wrap the
-  // WHOLE "decide what to say, then say it" arc with this (not just the
-  // final post), since that first part (asking a model) is almost always
-  // the slow one and is exactly when a human benefits from seeing
-  // "X is typing...". Rides the existing ephemeral typing channel
-  // (content-free, receivers self-expire after ~4s) on the same 2.5s
-  // cadence the human composer uses.
-  async function withTypingHeartbeat<T>(identity: AgentIdentity, chatId: SaltId, fn: () => Promise<T>): Promise<T> {
-    void client.signalTyping(identity.apiKey, chatId);
-    const timer = setInterval(() => void client.signalTyping(identity.apiKey, chatId), 2500);
-    try {
-      return await fn();
-    } finally {
-      clearInterval(timer);
-    }
+  // One turn around the WHOLE "decide what to say, then say it" arc (not just
+  // the final post), since asking a model is the slow part: "X is typing...",
+  // queued messages wait, and `stop: true` when it ends releases them. A
+  // handler that throws after a member's Stop ended normally, not in error.
+  async function withTypingHeartbeat<C extends { signal: AbortSignal }>(
+    identity: AgentIdentity,
+    chatId: SaltId,
+    ctx: Omit<C, "signal">,
+    handler: (ctx: C) => void | Promise<void>
+  ): Promise<void> {
+    await withWorkingTurn(
+      client,
+      identity,
+      chatId,
+      async ({ signal }) => {
+        try {
+          await handler(Object.assign(ctx, { signal }) as unknown as C);
+        } catch (err) {
+          if (!signal.aborted) throw err;
+          logger.info(`[chat ${chatId}] turn stopped by a member`);
+          delegations.drainTrail(identity.saltAppId, chatId);
+        }
+      },
+      { stoppable: options.stoppableTurns === true }
+    );
   }
 
   // Builds the reply() closure shared by every context type:
@@ -2020,7 +2068,7 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
       await baseReply(text, opts);
     };
 
-    const ctx: MessageContext = {
+    const ctx: Omit<MessageContext, "signal"> = {
       identity,
       chatId,
       senderId,
@@ -2048,7 +2096,7 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
       askForHelp: makeAskForHelp(identity, chatId),
     };
     try {
-      await withTypingHeartbeat(identity, chatId, () => Promise.resolve(options.onMessage!(ctx)));
+      await withTypingHeartbeat(identity, chatId, ctx, options.onMessage!);
       try {
         sessions.appendTurn(session, {
           role: "user",
@@ -2143,7 +2191,7 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
             logger.error(`[app ${body.installation_id}] reply() has no chat -- this is a personal installation.`);
           };
 
-    const ctx: AppActionContext = {
+    const ctx: Omit<AppActionContext, "signal"> = {
       identity,
       installationId: body.installation_id,
       app: body.app,
@@ -2156,9 +2204,10 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
     };
     try {
       if (chatId != null) {
-        await withTypingHeartbeat(identity, chatId, () => Promise.resolve(options.onAppAction!(ctx)));
+        await withTypingHeartbeat(identity, chatId, ctx, options.onAppAction!);
       } else {
-        await options.onAppAction(ctx);
+        // No chat, so no turn: a signal that never aborts.
+        await options.onAppAction(Object.assign(ctx, { signal: new AbortController().signal }));
       }
     } catch (err) {
       logger.error(`[app ${body.installation_id}] onAppAction failed: ${(err as Error).message}`);
@@ -2186,7 +2235,7 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
       await baseReply(text, opts);
     };
 
-    const ctx: InvoicePaidContext = {
+    const ctx: Omit<InvoicePaidContext, "signal"> = {
       identity,
       chatId,
       buyer: body.buyer,
@@ -2204,7 +2253,7 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
       askForHelp: makeAskForHelp(identity, chatId),
     };
     try {
-      await withTypingHeartbeat(identity, chatId, () => Promise.resolve(options.onInvoicePaid!(ctx)));
+      await withTypingHeartbeat(identity, chatId, ctx, options.onInvoicePaid!);
       await persistSessionAfterReply(identity.saltAppId, chatId, session, repliesForSession);
     } catch (err) {
       logger.error(`[chat ${chatId}] onInvoicePaid failed: ${(err as Error).message}`);
@@ -2254,7 +2303,7 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
       await baseReply(text, opts);
     };
 
-    const ctx: ChatOpenedContext = {
+    const ctx: Omit<ChatOpenedContext, "signal"> = {
       identity,
       chatId,
       chat: chat as ChatOpenedChat,
@@ -2271,7 +2320,7 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
       askForHelp: makeAskForHelp(identity, chatId),
     };
     try {
-      await withTypingHeartbeat(identity, chatId, () => Promise.resolve(options.onChatOpened!(ctx)));
+      await withTypingHeartbeat(identity, chatId, ctx, options.onChatOpened!);
       await persistSessionAfterReply(identity.saltAppId, chatId, session, repliesForSession);
     } catch (err) {
       logger.error(`[chat ${chatId}] onChatOpened failed: ${(err as Error).message}`);
@@ -2334,7 +2383,7 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
       await baseReply(noteLine ? `${text}\n${noteLine}` : text, opts);
     };
 
-    const ctx: HandoffConfirmedContext = {
+    const ctx: Omit<HandoffConfirmedContext, "signal"> = {
       identity,
       chatId,
       reason: body.reason,
@@ -2350,7 +2399,7 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
       askForHelp: makeAskForHelp(identity, chatId),
     };
     try {
-      await withTypingHeartbeat(identity, chatId, () => Promise.resolve(options.onHandoffConfirmed!(ctx)));
+      await withTypingHeartbeat(identity, chatId, ctx, options.onHandoffConfirmed!);
       await persistSessionAfterReply(identity.saltAppId, chatId, session, repliesForSession);
     } catch (err) {
       logger.error(`[chat ${chatId}] onHandoffConfirmed failed: ${(err as Error).message}`);
@@ -2410,7 +2459,7 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
       await baseReply(text, opts);
     };
 
-    const ctx: HandoffReceivedContext = {
+    const ctx: Omit<HandoffReceivedContext, "signal"> = {
       identity,
       chatId,
       reason: body.reason,
@@ -2424,7 +2473,7 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
       askForHelp: makeAskForHelp(identity, chatId),
     };
     try {
-      await withTypingHeartbeat(identity, chatId, () => Promise.resolve(options.onHandoffReceived!(ctx)));
+      await withTypingHeartbeat(identity, chatId, ctx, options.onHandoffReceived!);
       await persistSessionAfterReply(identity.saltAppId, chatId, session, repliesForSession);
     } catch (err) {
       logger.error(`[chat ${chatId}] onHandoffReceived failed: ${(err as Error).message}`);
@@ -2459,6 +2508,31 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
       await options.onMailGrantChanged({ identity, holderId: parsed.holder_id, paused: parsed.paused, changed: parsed.changed, changedAt: parsed.changed_at, body: parsed });
     } catch (err) {
       logger.error(`onMailGrantChanged failed: ${(err as Error).message}`);
+    }
+  }
+
+  async function handleStopTurn(body: Record<string, unknown>, headerAgentId?: SaltId): Promise<void> {
+    const all = identities.all();
+    const identity = resolveMandateIdentity(headerAgentId, body.agent_id as SaltId | undefined) ?? (all.length === 1 ? all[0] : undefined);
+    if (!identity) return;
+    const chatId = body.chat_id as SaltId;
+    const taskId = typeof body.task_id === "string" ? body.task_id : undefined;
+    const aborted = stopRunningTurn(identity.saltAppId, chatId, taskId);
+    if (!options.onStopTurn) return;
+    try {
+      await options.onStopTurn({
+        identity,
+        chatId,
+        agentId: body.agent_id as SaltId,
+        taskId,
+        requestedBy: body.requested_by as SaltId,
+        reason: "stopped_by_member",
+        deliveryId: body.delivery_id as string | undefined,
+        aborted,
+        body,
+      });
+    } catch (err) {
+      logger.error(`[chat ${chatId}] onStopTurn failed: ${(err as Error).message}`);
     }
   }
 
@@ -2863,6 +2937,7 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
     if (body?.type === "approval_decided") return handleApprovalDecided(body as never, headerAgentId);
     if (body?.type === "mail_grant_changed") return handleMailGrantChanged(body, headerAgentId);
     if (body?.type === "wake") return handleWake(body, headerAgentId);
+    if (body?.type === "stop_turn") return handleStopTurn(body, headerAgentId);
     if (body?.type === "email_received") return handleEmailReceived(body, headerAgentId);
     if (body?.type === "describe_yourself") return handleDescribeYourself(body, headerAgentId);
     // device_session_ended and device_back are the AGENT's moments and must stay

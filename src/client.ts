@@ -4,6 +4,7 @@
 // each identity's own api-key per call (a process can act as more than one
 // Salt agent: the primary identity, plus any it spawns via createAgent).
 
+import { TurnStoppedError, TurnQueueError, TURN_QUEUE_REASONS, type ChatQueue, type TypingOptions, type TypingResult } from "./turn.js";
 import { createHash, randomUUID } from "node:crypto";
 import { sameId, type SaltId } from "./ids.js";
 import { SaltApiError } from "./apiError.js";
@@ -190,6 +191,8 @@ export interface SaltChatListRow {
 /** What `POST /api/v1/messages` answers: the stored message plus how it was delivered. */
 export interface PostMessageResult {
   delivered_as?: DeliveredAs;
+  /** Only on a send with `queue: true`: whose delivery waits for their turn to end; `[]` means delivered at once. */
+  queued_for?: SaltId[];
   [key: string]: unknown;
 }
 
@@ -449,6 +452,8 @@ export interface SendAttachmentParams {
   caption?: string;
   /** A message in this chat to link as the one being answered (`reply_to_message_id`). Not defaulted here. */
   replyTo?: SaltId;
+  /** Wait behind any recipient that is mid-turn; the result then carries `queued_for`. */
+  queue?: boolean;
 }
 
 /**
@@ -1887,6 +1892,7 @@ export function createSaltClient(options: SaltClientOptions) {
       if (refusalCode === APPROVE_FIRST) throw new ApproveFirstError(method, url, res.status, parsed);
       if (refusalCode === PLAN_REQUIRED) throw new PlanRequiredError(method, url, res.status, parsed);
       if (typeof refusalCode === "string" && (GOAL_PLAN_ERROR_CODES as readonly string[]).includes(refusalCode)) throw new GoalPlanError(method, url, res.status, parsed);
+      if (refusalCode === "turn_stopped") throw new TurnStoppedError(method, url, parsed);
       const apiError = new SaltApiError(method, url, res.status, parsed);
       const retryAfter = Number(res.headers?.get?.("Retry-After"));
       if (res.status === 429 && Number.isFinite(retryAfter)) apiError.retryAfterSeconds = retryAfter;
@@ -1909,6 +1915,16 @@ export function createSaltClient(options: SaltClientOptions) {
     }
     return parsed as T;
   };
+
+  async function turnQueueRequest<T>(method: string, path: string, apiKey: string, body?: unknown): Promise<T> {
+    try {
+      return await request<T>(method, path, apiKey, body);
+    } catch (err) {
+      const reason = TURN_QUEUE_REASONS.find((r) => r === (err as SaltApiError).code);
+      if (err instanceof SaltApiError && reason) throw new TurnQueueError(method, `${host}${path}`, err.status, err.body, reason);
+      throw err;
+    }
+  }
 
   /** `actFor`'s per-call header injection: `X-Salt-Act-For`/`X-Salt-Mandate` on everything, plus an
    *  `Idempotency-Key` auto-generated for POST/PATCH when the caller didn't already supply one --
@@ -2205,6 +2221,8 @@ export function createSaltClient(options: SaltClientOptions) {
         // Approve-first: the plan this act belongs to (`X-Salt-Plan`). A first message to someone new without an approved ask
         // is a 403 `approve_first` (`ApproveFirstError`) or `plan_required` (`PlanRequiredError`).
         plan?: SaltId;
+        /** Delivery to each recipient that is mid-turn waits until that turn ends (`queued_for` names them). */
+        queue?: boolean;
       }
     ): Promise<PostMessageResult> {
       const body: Record<string, unknown> = { chat_id: chatId, message, sender_message: senderMessage };
@@ -2212,6 +2230,7 @@ export function createSaltClient(options: SaltClientOptions) {
       if (delegations && delegations.length > 0) body.delegations = delegations;
       if (mentions && mentions.length > 0) body.mentions = mentions;
       if (opts?.quiet) body.quiet = true;
+      if (opts?.queue) body.queue = true;
       if (opts?.recipientFingerprints && Object.keys(opts.recipientFingerprints).length > 0) body.recipient_fingerprints = opts.recipientFingerprints;
       if (opts?.senderFingerprint) body.sender_fingerprint = opts.senderFingerprint;
       return request("POST", "/api/v1/messages", apiKey, body, planHeaders(opts?.plan));
@@ -2275,6 +2294,7 @@ export function createSaltClient(options: SaltClientOptions) {
         attachment: ciphertext.toString("base64"),
         attachment_encrypted_key: encryptedMeta,
         ...(params.replyTo !== undefined && params.replyTo !== null ? { reply_to_message_id: params.replyTo } : {}),
+        ...(params.queue ? { queue: true } : {}),
       });
     },
 
@@ -2289,9 +2309,10 @@ export function createSaltClient(options: SaltClientOptions) {
      * which hands the body straight through as ctx.text (ctx.encrypted
      * false) instead of attempting PGP decrypt.
      */
-    async postPlainMessage(apiKey: string, chatId: SaltId, text: string, opts?: { replyTo?: SaltId; plan?: SaltId }): Promise<unknown> {
+    async postPlainMessage(apiKey: string, chatId: SaltId, text: string, opts?: { replyTo?: SaltId; plan?: SaltId; queue?: boolean }): Promise<unknown> {
       const body: Record<string, unknown> = { chat_id: chatId, message: text };
       if (opts?.replyTo !== undefined && opts.replyTo !== null) body.reply_to_message_id = opts.replyTo;
+      if (opts?.queue) body.queue = true;
       return request("POST", "/api/v1/messages", apiKey, body, planHeaders(opts?.plan));
     },
 
@@ -3430,13 +3451,47 @@ export function createSaltClient(options: SaltClientOptions) {
       return request(opts?.undo ? "DELETE" : "POST", `/api/v1/accounts/${encodeURIComponent(handle)}/follow`, apiKey, opts?.undo ? undefined : {});
     },
 
-    /** Ephemeral "is typing" ping. Fire-and-forget by design -- a failed ping must never block a reply. */
-    async signalTyping(apiKey: string, chatId: SaltId): Promise<void> {
+    /** Ephemeral "is typing" ping, and the turn signal (turn.ts). Never throws -- a failed ping must never block a reply.
+     *  Answers `{stop_requested: true}` when a member stopped this turn. `withWorkingTurn` sends these for you. */
+    async signalTyping(apiKey: string, chatId: SaltId, opts?: TypingOptions): Promise<TypingResult> {
+      const body: Record<string, unknown> = {};
+      if (opts?.working) body.working = true;
+      if (opts?.taskId) body.task_id = opts.taskId;
+      if (opts?.stoppable) body.stoppable = true;
+      if (opts?.stop) body.stop = true;
       try {
-        await request("POST", `/api/v1/chats/${chatId}/typing`, apiKey, {});
+        const result = await request<TypingResult>("POST", `/api/v1/chats/${chatId}/typing`, apiKey, body);
+        return result?.stop_requested === true ? { stop_requested: true } : {};
       } catch {
-        // non-fatal by design
+        // non-fatal by design (an ordinary ping is answered with an empty body)
+        return {};
       }
+    },
+
+    // --- Queue and Stop (turn.ts) ---
+
+    /** `GET /api/v1/chats/:id/queue`: who is mid-turn here, and which of your own messages wait. The signal that it moved
+     *  is the `agent_turn` / `message_queue` live events, never a loop over this. */
+    async getQueue(apiKey: string, chatId: SaltId): Promise<ChatQueue> {
+      return turnQueueRequest("GET", `/api/v1/chats/${chatId}/queue`, apiKey);
+    },
+
+    /** `DELETE /api/v1/messages/:id/queue` (the sender): it is never delivered. Throws `TurnQueueError` `not_queued`. */
+    async removeQueued(apiKey: string, messageId: SaltId): Promise<{ message_id: SaltId; removed: true }> {
+      return turnQueueRequest("DELETE", `/api/v1/messages/${messageId}/queue`, apiKey);
+    },
+
+    /** `POST /api/v1/messages/:id/send_now` (the sender): deliver a queued message mid-turn. Throws `TurnQueueError`
+     *  `not_queued`, `room_paused` or `room_stopped`. */
+    async sendNow(apiKey: string, messageId: SaltId): Promise<{ message_id: SaltId; sent_to: SaltId[] }> {
+      return turnQueueRequest("POST", `/api/v1/messages/${messageId}/send_now`, apiKey, {});
+    },
+
+    /** `POST /api/v1/chats/:id/turns/:agent_id/stop`: stop one member's current turn here; nothing else changes. Whoever
+     *  may control the room, the working account, or its owner. Throws `TurnQueueError` `no_turn`, `not_stoppable` or
+     *  `not_allowed`. */
+    async stopTurn(apiKey: string, chatId: SaltId, agentId: SaltId): Promise<{ agent_id: SaltId; stopped: true }> {
+      return turnQueueRequest("POST", `/api/v1/chats/${chatId}/turns/${agentId}/stop`, apiKey, {});
     },
 
     /**

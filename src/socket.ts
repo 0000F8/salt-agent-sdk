@@ -152,6 +152,7 @@ import WebSocket from "ws";
 import { createDispatcher, type Logger, type WebhookServerOptions } from "./webhook.js";
 import { hasPendingAsks } from "./ask.js";
 import { parseUnreadLive, type UnreadChangedContext } from "./unread.js";
+import { parseAgentTurnLive, parseMessageQueueLive, type AgentTurnChangedContext, type MessageQueueChangedContext } from "./turn.js";
 import type { SaltId } from "./ids.js";
 
 const consoleLogger: Logger = {
@@ -470,6 +471,11 @@ export interface SocketClientOptions extends WebhookServerOptions {
    *  directly), never queued behind envelope handlers, never replayed: the cable does not resend what it missed while you
    *  were disconnected: refetch in `onConnected`. A handler error is logged and never affects delivery. */
   onUnreadChanged?: (ctx: UnreadChangedContext) => Promise<void> | void;
+  /** The `agent_turn` live event: a turn in a chat this account sits in started, changed or ended. Same delivery rules
+   *  as `onUnreadChanged`: not replayed, so refetch `client.getQueue` in `onConnected`. */
+  onAgentTurnChanged?: (ctx: AgentTurnChangedContext) => Promise<void> | void;
+  /** The `message_queue` live event: a message this account sent was queued or left the queue. Same delivery rules. */
+  onMessageQueueChanged?: (ctx: MessageQueueChangedContext) => Promise<void> | void;
   /** Fired each time the AgentUpdatesChannel subscription is CONFIRMED (the first connect and every reconnect after a drop).
    *  Live events (`onUnreadChanged`, and any other `{type:"live"}` frame) are never replayed, so whatever you derive from
    *  them goes stale across a gap: refetch here (`client.getUnread(apiKey)`, `client.getNotificationSettings(apiKey)`).
@@ -1026,6 +1032,25 @@ export function createSocketClient(options: SocketClientOptions): SocketClient {
           return true;
         }
 
+        // A stop_turn must reach the handler it stops, which occupies the queue: dispatched at arrival. Its row still goes
+        // through the queue, where the dedupe skips it, so the cursor moves in order like any other row's.
+        async function tryEarlyStop(update: RawAgentUpdate): Promise<void> {
+          if (update.event !== "stop_turn") return;
+          const headers = update.headers || {};
+          try {
+            const verified = await dispatcher.verifyEnvelope(headers["X-Salt-Agent-Id"], headers["X-Salt-Signature"], update.body);
+            if (!verified.ok) return;
+            if (await dedupeStore.has(agentId, update.delivery_id)) return;
+            const body = JSON.parse(update.body) as Record<string, unknown>;
+            void dispatcher
+              .dispatch(body, headers["X-Salt-Agent-Id"])
+              .catch((err) => logger.error(`[socket ${agentId}] stop_turn ${update.id} failed: ${(err as Error).message}`));
+            await dedupeStore.add(agentId, update.delivery_id);
+          } catch (err) {
+            logger.error(`[socket ${agentId}] early stop_turn ${update.id} failed: ${(err as Error).message}; queueing it normally`);
+          }
+        }
+
         async function handleFrame(frame: Record<string, unknown>): Promise<void> {
           const payload = frame.message as Record<string, unknown> | undefined;
           if (!payload || typeof payload !== "object") return;
@@ -1073,12 +1098,15 @@ export function createSocketClient(options: SocketClientOptions): SocketClient {
           // control frame, so a handler parked in ctx.ask never delays them.
           const live = frame.message as Record<string, unknown> | undefined;
           if (live && typeof live === "object" && live.type === "live") {
-            const unread = parseUnreadLive(live);
-            if (unread && options.onUnreadChanged) {
+            const tell = <T>(name: string, event: T | null, handler?: (ctx: T) => Promise<void> | void) => {
+              if (!event || !handler) return;
               Promise.resolve()
-                .then(() => options.onUnreadChanged!(unread))
-                .catch((err) => logger.error(`[socket ${agentId}] onUnreadChanged failed: ${(err as Error).message}`));
-            }
+                .then(() => handler(event))
+                .catch((err) => logger.error(`[socket ${agentId}] ${name} failed: ${(err as Error).message}`));
+            };
+            tell("onUnreadChanged", parseUnreadLive(live), options.onUnreadChanged);
+            tell("onAgentTurnChanged", parseAgentTurnLive(live), options.onAgentTurnChanged);
+            tell("onMessageQueueChanged", parseMessageQueueLive(live), options.onMessageQueueChanged);
             return;
           }
           arrivalChain = arrivalChain
@@ -1086,6 +1114,7 @@ export function createSocketClient(options: SocketClientOptions): SocketClient {
               const payload = frame.message as Record<string, unknown> | undefined;
               if (payload && typeof payload === "object" && payload.type !== "replay_done" && typeof payload.id === "number") {
                 if (await tryEarlyAnswer(payload as unknown as RawAgentUpdate)) return;
+                await tryEarlyStop(payload as unknown as RawAgentUpdate);
               }
               messageQueue = messageQueue.then(() => handleFrame(frame)).catch((err) => {
                 logger.error(`[socket ${agentId}] error handling frame: ${(err as Error).message}`);
