@@ -70,6 +70,11 @@ interface PendingEntry {
 const pending = new Map<string, PendingEntry>();
 const mapKey = (id: SaltId): string => String(id).toLowerCase();
 
+/** True while any delegation or consult wait is open: socket.ts then lets replies past a running handler. */
+export function hasPendingWaits(): boolean {
+  return pending.size > 0;
+}
+
 export function hasPending(chatId: SaltId): boolean {
   return pending.has(mapKey(chatId));
 }

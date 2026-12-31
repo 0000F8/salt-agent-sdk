@@ -151,6 +151,7 @@ import * as path from "node:path";
 import WebSocket from "ws";
 import { createDispatcher, type Logger, type WebhookServerOptions } from "./webhook.js";
 import { hasPendingAsks } from "./ask.js";
+import { hasPendingWaits } from "./delegations.js";
 import { parseUnreadLive, type UnreadChangedContext } from "./unread.js";
 import { parseAgentTurnLive, parseMessageQueueLive, type AgentTurnChangedContext, type MessageQueueChangedContext } from "./turn.js";
 import type { SaltId } from "./ids.js";
@@ -1008,7 +1009,7 @@ export function createSocketClient(options: SocketClientOptions): SocketClient {
         // a bad signature or a repeat delivery -- the queued path logs and
         // skips those exactly as before).
         async function tryEarlyAnswer(update: RawAgentUpdate): Promise<boolean> {
-          if (!hasPendingAsks()) return false;
+          if (!hasPendingAsks() && !hasPendingWaits()) return false;
           // The row whose handler is asking must never answer itself when a
           // reconnect replays it.
           if (handlersInFlight.has(update.id)) return false;

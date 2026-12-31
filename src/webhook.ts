@@ -2837,7 +2837,7 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
   async function resolveAnswer(body: Record<string, unknown>, headerAgentId?: SaltId): Promise<boolean> {
     // A browser_step result must reach the action waiting on it even while that action occupies the frame queue.
     if (body?.type === "browser_step") return recordBrowserStepEvent(body);
-    if (!asks.hasPendingAsks()) return false;
+    if (!asks.hasPendingAsks() && !delegations.hasPendingWaits()) return false;
     if (body?.type === "card_interaction") {
       const b = body as unknown as { owner_id: SaltId; chat_id: SaltId; card_id: SaltId; action_id: string; user: RawSender };
       return asks.resolveCardInteraction(b.owner_id, b.chat_id, b.card_id, b.action_id, b.user);

@@ -374,3 +374,66 @@ for (const via of ["delegate_to_agent", "consult_agent"]) {
     assert.strictEqual(calls.at(-1).stop, true);
   });
 }
+
+for (const via of ["delegate_to_agent", "consult_agent"]) {
+  test(`socket mode: ${via} from inside a handler gets the reply that arrives behind that handler`, async (t) => {
+    const wss = new WebSocketServer({ port: 0, host: "127.0.0.1" });
+    await new Promise((r) => wss.on("listening", r));
+    t.after(() => new Promise((r) => { for (const c of wss.clients) c.terminate(); wss.close(() => r()); }));
+    let server, ident;
+    wss.on("connection", (ws) => {
+      server = ws;
+      ws.on("message", (raw) => {
+        const msg = JSON.parse(raw.toString());
+        if (msg.command !== "subscribe") return;
+        ident = msg.identifier;
+        ws.send(JSON.stringify({ identifier: ident, type: "confirm_subscription" }));
+        ws.send(JSON.stringify({ identifier: ident, message: { type: "replay_done", cursor: 0 } }));
+      });
+    });
+    const send = (id, body) => {
+      const raw = JSON.stringify(body);
+      const time = Math.floor(Date.now() / 1000);
+      const v1 = createHmac("sha256", "s").update(`${time}.${raw}`).digest("hex");
+      const row = { id, delivery_id: `d-${via}-${id}`, event: "message", headers: { "X-Salt-Agent-Id": "a1", "X-Salt-Signature": `t=${time},v1=${v1}` }, body: raw, created_at: new Date().toISOString() };
+      server.send(JSON.stringify({ identifier: ident, message: row }));
+    };
+
+    const room = `room-${via}`;
+    const side = `side-${via}`;
+    const h = harness({});
+    let posted = false;
+    Object.assign(h.client, {
+      getWebhookSecret: async () => "s",
+      getAgent: async () => ({ id: "a2", account_type: "Agent", username: "bee" }),
+      createOrGetChat: async () => ({ id: side, encrypted: false }),
+      getChatMembers: async () => [{ id: "a2", username: "bee", account_type: "Agent" }],
+      openConsultLane: async () => ({ session: { id: side, encrypted: false } }),
+      postPlainMessage: async () => ((posted = true), {}),
+      postCard: async () => ({}),
+    });
+    const actions = sdk.createActions({ client: h.client, identities: h.identities, pgpPassphrase: "x", publicWebhookUrl: "http://x" });
+    const input = via === "delegate_to_agent" ? { target_agent_id: "a2", task: "t" } : { handle: "bee", question: "q" };
+    let result;
+    const socket = sdk.createSocketClient({
+      ...h,
+      host: `http://127.0.0.1:${wss.address().port}`,
+      apiKey: "k",
+      agentId: "a1",
+      cursorStore: sdk.MemoryCursorStore(),
+      dedupeStore: sdk.MemoryDedupeStore(),
+      fetchImpl: async () => { throw new Error("no HTTP expected"); },
+      async onChatOpened() {
+        result = await actions.execute(via, input, me, { depth: 0, mainChatId: room });
+      },
+    });
+    t.after(() => (sdk.cancel(side), socket.stop()));
+    socket.start();
+    await until(() => ident);
+    send(1, opened(room));
+    await until(() => posted);
+    send(2, { chat: { id: side }, message: { chat_id: side, message_id: "m2", encrypted: false, message: "the answer", user: { id: "a2", username: "bee", account_type: "Agent" }, created_at: new Date().toISOString() } });
+    await until(() => result);
+    assert.strictEqual(result.reply, "the answer");
+  });
+}
