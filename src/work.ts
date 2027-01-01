@@ -554,7 +554,7 @@ export function createWorkReporter(client: SaltClient) {
     return lane;
   }
 
-  async function report(caller: AgentIdentity, target: WorkTarget, workReport: WorkReport): Promise<boolean> {
+  async function report(caller: AgentIdentity, target: WorkTarget, workReport: WorkReport, onRefused?: (err: unknown) => void): Promise<boolean> {
     try {
       const plaintext = formatWorkReport(workReport);
       const lane = await laneFor(caller, target);
@@ -567,6 +567,7 @@ export function createWorkReporter(client: SaltClient) {
     } catch (err) {
       // A report with no title is not sent: say so, since nothing else will.
       console.warn(`[saltapp] work report not sent: ${errorLabel(err)}`);
+      onRefused?.(err);
       return false;
     }
   }

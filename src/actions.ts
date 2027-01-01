@@ -14,6 +14,7 @@ import { WORK_ITEM_KINDS, WORK_ITEM_STATES, WORK_LIST_FILTERS } from "./workList
 import { randomUUID } from "node:crypto";
 import { ethers } from "ethers";
 import { SaltApiError, type SaltClient } from "./client";
+import { answerNotes, withAnswerNotes } from "./apiError";
 import * as pgp from "./crypto";
 import { encryptWalletPayload } from "./crypto";
 import { sendTransfer, type SendTransferInput } from "./transfer";
@@ -129,10 +130,10 @@ export function createActions(options: ActionsOptions) {
     ctx.mainChatId != null && ctx.requesterId != null && ctx.depth === 0
       ? { chatId: ctx.mainChatId, requesterId: ctx.requesterId }
       : null;
-  async function reportWork(caller: AgentIdentity, ctx: ActionContext, report: WorkReport): Promise<boolean> {
+  async function reportWork(caller: AgentIdentity, ctx: ActionContext, report: WorkReport, onRefused?: (err: unknown) => void): Promise<boolean> {
     const target = reportTarget(ctx);
     if (!target) return false;
-    return workReporter.report(caller, target, report);
+    return workReporter.report(caller, target, report, onRefused);
   }
 
   // Generates an EVM keypair, encrypts it under walletMasterKey (no human
@@ -368,9 +369,10 @@ export function createActions(options: ActionsOptions) {
     // chat already has a pending wait -- surfaces as a normal action error
     // rather than an ambiguous race over which reply belongs to which caller.
     throwIfTurnStopped();
+    let sent: unknown;
     const waitForReply = delegations.register(chat.id, targetId, delegations.DELEGATION_TIMEOUT_MS);
     try {
-      await postWireMessage(caller, chat.id, chatEncrypted, marked, recipientKeys);
+      sent = await postWireMessage(caller, chat.id, chatEncrypted, marked, recipientKeys);
     } catch (err) {
       delegations.cancel(chat.id);
       throw err;
@@ -406,6 +408,7 @@ export function createActions(options: ActionsOptions) {
     client.trackEvent(caller.apiKey, "delegation_made", { to_agent_username: target.username });
 
     return {
+      ...answerNotes(sent),
       delegated: true,
       target: { id: target.id, username: target.username, display_name: target.display_name },
       reply: replyText,
@@ -473,9 +476,10 @@ export function createActions(options: ActionsOptions) {
     const atHandle = `@${target.username}`;
 
     throwIfTurnStopped();
+    let sent: unknown;
     const waitForReply = delegations.register(lane.session.id, target.id, delegations.DELEGATION_TIMEOUT_MS);
     try {
-      await postWireMessage(caller, lane.session.id, laneEncrypted, marked, recipientKeys);
+      sent = await postWireMessage(caller, lane.session.id, laneEncrypted, marked, recipientKeys);
     } catch (err) {
       delegations.cancel(lane.session.id);
       throw err;
@@ -505,6 +509,7 @@ export function createActions(options: ActionsOptions) {
     client.trackEvent(caller.apiKey, "consult_made", { to_agent_username: target.username });
 
     return {
+      ...answerNotes(sent),
       consulted: true,
       target: { id: target.id, username: target.username, display_name: target.display_name },
       lane_chat_id: lane.session.id,
@@ -535,9 +540,10 @@ export function createActions(options: ActionsOptions) {
       : [];
     if (chat.encrypted && recipientKeys.length === 0) throw new Error("No one in this lane to ask for the floor.");
 
-    await postWireMessage(caller, ctx.mainChatId, chat.encrypted, marker, recipientKeys);
+    const sent = await postWireMessage(caller, ctx.mainChatId, chat.encrypted, marker, recipientKeys);
 
     return {
+      ...answerNotes(sent),
       requested: true,
       note: "Sent. If they hand off, you'll be brought into the room directly and prompted separately to introduce yourself.",
     };
@@ -589,10 +595,11 @@ export function createActions(options: ActionsOptions) {
     }
 
     const id = input.id && /^[A-Za-z0-9_-]{1,64}$/.test(input.id) ? input.id : newWorkId();
-    const reported = await reportWork(caller, ctx, { id, status: input.status, kind: "task", title, detail: input.detail, where: input.where, ...count, ...(transferId && ID_RE_TRANSFER.test(transferId) ? { transfer: transferId } : {}) });
+    let refused: unknown = undefined;
+    const reported = await reportWork(caller, ctx, { id, status: input.status, kind: "task", title, detail: input.detail, where: input.where, ...count, ...(transferId && ID_RE_TRANSFER.test(transferId) ? { transfer: transferId } : {}) }, (err) => { refused = err; });
     return reported
       ? { reported: true, id, note: "Only they can see this, in their Tasks panel for this chat." }
-      : { reported: false, id, note: "The report could not be delivered; carry on with the work." };
+      : { reported: false, id, note: "The report could not be delivered; carry on with the work.", ...answerNotes((refused as { body?: unknown } | undefined)?.body) };
   }
 
   // --- post_card / update_card ------------------------------------------
@@ -2203,6 +2210,19 @@ export function createActions(options: ActionsOptions) {
 
   // Posts as their own object (posts.ts): posts_create, posts_reply, ..., accounts_follow.
   definitions.push(...createPostsTools({ client }).definitions);
+
+  // A refused action reaches the model as `err.message` only, so the answer's code and next step go on it.
+  for (const definition of definitions) {
+    const run = definition.execute;
+    definition.execute = async (caller, input, ctx) => {
+      try {
+        return await run(caller, input, ctx);
+      } catch (err) {
+        if (err instanceof SaltApiError) err.message = withAnswerNotes(err.message, err.body);
+        throw err;
+      }
+    };
+  }
 
   const byName = new Map(definitions.map((d) => [d.name, d]));
 

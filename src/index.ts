@@ -39,3 +39,4 @@ export * from "./config";
 export * from "./media";
 export * from "./device/index.js";
 export * from "./browser";
+export { answerNotes, withAnswerNotes } from "./apiError";

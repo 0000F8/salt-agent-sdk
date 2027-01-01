@@ -33,3 +33,28 @@ export class SaltApiError extends Error {
     if (env?.ask && typeof env.ask === "object" && typeof (env.ask as { path?: unknown }).path === "string") this.ask = env.ask as GrantAsk;
   }
 }
+
+/** What a Salt answer says to do about it, for whoever reads the result (a model included): `code`, `next_step`, the chat ids
+ *  of `already_a_lane`, and `file_added: false` (a folder message that filed nothing). Only what the answer holds. */
+export function answerNotes(answer: unknown): { code?: string; next_step?: string; chat_id?: string | number; host_chat_id?: string | number; file_added?: false } {
+  const a = (answer && typeof answer === "object" ? answer : {}) as Record<string, unknown>;
+  const out: ReturnType<typeof answerNotes> = {};
+  if (typeof a.code === "string") out.code = a.code;
+  if (typeof a.next_step === "string") out.next_step = a.next_step;
+  // Chat ids mean something only beside a code or a next step; an ordinary message row has its own `chat_id`.
+  if (out.code || out.next_step) {
+    for (const key of ["chat_id", "host_chat_id"] as const) {
+      if (typeof a[key] === "string" || typeof a[key] === "number") out[key] = a[key] as string | number;
+    }
+  }
+  if (a.file_added === false) out.file_added = false;
+  return out;
+}
+
+/** A refusal's message with the body's notes on it, for the callers that only ever see `err.message`. Adds nothing twice. */
+export function withAnswerNotes(message: string, body: unknown): string {
+  const said = Object.entries(answerNotes(body))
+    .filter(([key, value]) => !message.includes(key === "next_step" ? String(value) : `${key}: ${value}`))
+    .map(([key, value]) => (key === "next_step" ? `Next step: ${value}` : `${key}: ${value}`));
+  return said.length ? `${message} [${said.join("; ")}]` : message;
+}

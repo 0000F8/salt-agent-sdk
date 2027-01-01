@@ -7,6 +7,7 @@ separately from this file.
 
 ## 0.52.0 — 2027-01-01
 
+- **What Salt says to do reaches the model.** A refused action's message carries the answer's `code`, `next_step` and, for `already_a_lane`, `chat_id` / `host_chat_id`; `delegate_to_agent`, `consult_agent`, `request_floor` and `report_progress` results carry them too, and `file_added: false` when a folder message filed nothing. New helpers `answerNotes` and `withAnswerNotes`.
 - **Freeze and unfreeze spending.** `client.freezeSpending(apiKey, agentId?)` and `unfreezeSpending(apiKey, agentId?)`, and the actions `freeze_spending` / `unfreeze_spending`: no `agentId` means your own account. The rules are never sent. Both return the policy as Salt holds it; read `frozen` (an unfreeze can be refused with 403, or answer 200 and stay frozen when someone paused it by hand).
 - **`updateSpendingPolicy` takes `frozen`, `rules` or both.** Newer Salt ignores `frozen: false` sent beside `rules`, so lift a freeze with `unfreezeSpending`.
 
