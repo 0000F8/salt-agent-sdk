@@ -24,7 +24,6 @@ export type WorkListFilter = (typeof WORK_LIST_FILTERS)[number];
 
 /** A job's own id: letters, digits, dot, colon, dash or underscore, at most 80. */
 export const WORK_JOB_REF = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$/;
-export const WORK_STEPS_MAX = 10_000;
 
 export interface WorkItemLink {
   kind: WorkItemKind;
@@ -174,7 +173,7 @@ export function workReportBody(ref: string, params: ReportWorkParams): Record<st
   if (params.parent) body.parent = { kind: params.parent.kind, ref: params.parent.ref };
   if (params.progress) {
     const { step, of } = params.progress;
-    if (!Number.isInteger(step) || !Number.isInteger(of) || step < 0 || of < 1 || step > of || of > WORK_STEPS_MAX) {
+    if (!Number.isInteger(step) || !Number.isInteger(of) || step < 0 || of < 1 || step > of) {
       throw new TypeError("progress is {step, of}: whole numbers, of at least 1, step no more than of.");
     }
     body.progress = { step, of };
