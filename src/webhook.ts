@@ -20,7 +20,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import express, { type Express } from "express";
+import express, { type Express, type NextFunction, type Request, type Response } from "express";
 import * as asks from "./ask.js";
 import type { AskOptions, AskResult } from "./ask.js";
 import { SaltApiError, type ApproveFirstCapability, type AttachmentMeta, type AskForHelpParams, type Mandate, type MandateExercise, type ReactionSummary, type SaltClient, type StrategyTuneChanges, type StrategyTuneClearedReason } from "./client";
@@ -37,6 +37,7 @@ import * as sessions from "./sessions";
 import type { Session, SessionStore, SessionTurn } from "./sessions";
 import { parseWorkCancel } from "./work";
 import { withWorkingTurn, stopRunningTurn } from "./turn.js";
+import { errorLabel } from "./errorLabel.js";
 
 const PGP_MESSAGE_RE = /^-----BEGIN PGP MESSAGE/;
 
@@ -1135,7 +1136,7 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
     if (Date.now() - lastReconcileAt < RECONCILE_MIN_INTERVAL_MS) return Promise.resolve();
     lastReconcileAt = Date.now();
     reconcileInFlight = reconcileIdentityIds(identities, client, logger)
-      .catch((err) => logger.error(`[webhook] identity reconcile failed: ${(err as Error).message}`))
+      .catch((err) => logger.error(`[webhook] identity reconcile failed: ${errorLabel(err)}`))
       .finally(() => {
         reconcileInFlight = null;
       });
@@ -1160,7 +1161,7 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
       if (secret) secretCache.set(cacheKey, secret);
       return secret;
     } catch (err) {
-      logger.error(`[webhook] could not fetch signing key for agent ${agentId}: ${(err as Error).message}`);
+      logger.error(`[webhook] could not fetch signing key for agent ${agentId}: ${errorLabel(err)}`);
       return undefined;
     }
   }
@@ -1195,7 +1196,7 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
       try {
         return await client.getWebhookSecret(identity.apiKey);
       } catch (err) {
-        logger.error(`[webhook] uncached signing-key recheck for agent ${agentId} failed: ${(err as Error).message}`);
+        logger.error(`[webhook] uncached signing-key recheck for agent ${agentId} failed: ${errorLabel(err)}`);
         return undefined;
       }
     })().finally(() => {
@@ -1401,7 +1402,7 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
     try {
       messages = await client.getChatMessages(identity.apiKey, sharedChatId);
     } catch (err) {
-      logger.error(`[shared-context] fetching chat ${sharedChatId} failed: ${(err as Error).message}`);
+      logger.error(`[shared-context] fetching chat ${sharedChatId} failed: ${errorLabel(err)}`);
       return "(couldn't load the conversation)";
     }
     const lines: string[] = [];
@@ -1436,7 +1437,7 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
     try {
       messages = await client.getChatMessages(identity.apiKey, chatId);
     } catch (err) {
-      logger.error(`[session] fetching chat ${chatId} for cold-start rebuild failed: ${(err as Error).message}`);
+      logger.error(`[session] fetching chat ${chatId} for cold-start rebuild failed: ${errorLabel(err)}`);
       return [];
     }
     const turns: SessionTurn[] = [];
@@ -1488,14 +1489,14 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
       const existing = await sessionStore.get(identity.saltAppId, chatId);
       if (existing) return existing;
     } catch (err) {
-      logger.error(`[session] loading ${chatId} failed: ${(err as Error).message}`);
+      logger.error(`[session] loading ${chatId} failed: ${errorLabel(err)}`);
     }
     const role: Session["role"] = chatMeta?.lane_kind === "consult" ? "consult" : chatMeta?.coaching_for_chat_id ? "lane" : "active";
     const session = sessions.emptySession(chatId, roomId, role);
     try {
       session.transcriptTail = await rebuildTranscriptTail(identity, chatId);
     } catch (err) {
-      logger.error(`[session] rebuilding ${chatId} failed: ${(err as Error).message}`);
+      logger.error(`[session] rebuilding ${chatId} failed: ${errorLabel(err)}`);
     }
     return session;
   }
@@ -1521,7 +1522,7 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
       session.updatedAt = Date.now();
       await sessionStore.put(identityId, chatId, session);
     } catch (err) {
-      logger.error(`[session] persisting ${chatId} failed: ${(err as Error).message}`);
+      logger.error(`[session] persisting ${chatId} failed: ${errorLabel(err)}`);
     }
   }
 
@@ -1585,7 +1586,7 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
       }
       return result;
     } catch (err) {
-      logger.error(`[attachment] failed to decrypt: ${(err as Error).message}`);
+      logger.error(`[attachment] failed to decrypt: ${errorLabel(err)}`);
       return undefined;
     }
   }
@@ -1664,7 +1665,7 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
         recipientKeys = resolved.keys;
         recipientFingerprints = resolved.prints;
       } catch (err) {
-        logger.error(`[chat ${chatId}] fetching members failed: ${(err as Error).message}`);
+        logger.error(`[chat ${chatId}] fetching members failed: ${errorLabel(err)}`);
         return;
       }
       if (recipientKeys.length === 0) {
@@ -1713,7 +1714,7 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
           await encryptAndPost(fresh.keys, fresh.prints);
         }
       } catch (err) {
-        logger.error(`[chat ${chatId}] posting reply failed: ${(err as Error).message}`);
+        logger.error(`[chat ${chatId}] posting reply failed: ${errorLabel(err)}`);
         return;
       }
       client.trackEvent(identity.apiKey, "agent_reply_sent", {
@@ -1786,7 +1787,7 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
       try {
         members = await client.getChatMembers(identity.apiKey, chatId);
       } catch (err) {
-        logger.error(`[chat ${chatId}] fetching members for mention-gating failed: ${(err as Error).message}`);
+        logger.error(`[chat ${chatId}] fetching members for mention-gating failed: ${errorLabel(err)}`);
         return false;
       }
     }
@@ -1810,7 +1811,7 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
     try {
       decision = await options.onIdentityAsk!({ id: parsed.id, keys: parsed.keys, text: parsed.text, chatId, from: senderId });
     } catch (err) {
-      logger.error(`[chat ${chatId}] onIdentityAsk failed: ${(err as Error).message}`);
+      logger.error(`[chat ${chatId}] onIdentityAsk failed: ${errorLabel(err)}`);
       return;
     }
     try {
@@ -1820,7 +1821,7 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
         await identitySharer.decline(identity, chatId, parsed.id);
       }
     } catch (err) {
-      logger.error(`[chat ${chatId}] answering identity ask ${parsed.id} failed: ${(err as Error).message}`);
+      logger.error(`[chat ${chatId}] answering identity ask ${parsed.id} failed: ${errorLabel(err)}`);
     }
   }
 
@@ -1847,7 +1848,7 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
           verified = await pgp.verifyDetached(canonicalizeJcs(parsed.payload.sections), parsed.payload.signature, sender.public_key);
         }
       } catch (err) {
-        logger.error(`[chat ${chatId}] verifying identity slice ${parsed.id} failed: ${(err as Error).message}`);
+        logger.error(`[chat ${chatId}] verifying identity slice ${parsed.id} failed: ${errorLabel(err)}`);
       }
       try {
         const session = await loadOrRebuildSession(identity, chatId);
@@ -1860,7 +1861,7 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
         session.updatedAt = Date.now();
         await sessionStore.put(identity.saltAppId, chatId, session);
       } catch (err) {
-        logger.error(`[session] recording identity slice ${parsed.id} for ${chatId} failed: ${(err as Error).message}`);
+        logger.error(`[session] recording identity slice ${parsed.id} for ${chatId} failed: ${errorLabel(err)}`);
       }
       if (options.onIdentityShared) {
         try {
@@ -1874,7 +1875,7 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
             verified,
           });
         } catch (err) {
-          logger.error(`[chat ${chatId}] onIdentityShared (slice) failed: ${(err as Error).message}`);
+          logger.error(`[chat ${chatId}] onIdentityShared (slice) failed: ${errorLabel(err)}`);
         }
       }
       return;
@@ -1887,7 +1888,7 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
         session.updatedAt = Date.now();
         await sessionStore.put(identity.saltAppId, chatId, session);
       } catch (err) {
-        logger.error(`[session] forgetting revoked identity slice ${parsed.id} for ${chatId} failed: ${(err as Error).message}`);
+        logger.error(`[session] forgetting revoked identity slice ${parsed.id} for ${chatId} failed: ${errorLabel(err)}`);
       }
     }
 
@@ -1899,7 +1900,7 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
             : { kind: "revoke", id: parsed.id, from: senderId, chatId }
         );
       } catch (err) {
-        logger.error(`[chat ${chatId}] onIdentityShared (${parsed.kind}) failed: ${(err as Error).message}`);
+        logger.error(`[chat ${chatId}] onIdentityShared (${parsed.kind}) failed: ${errorLabel(err)}`);
       }
     }
   }
@@ -1999,10 +2000,10 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
     if (chatMeta?.lane_kind === "device" && options.onDeviceLaneMessage) {
       try {
         Promise.resolve(options.onDeviceLaneMessage({ identity, chatId, senderId, sender: senderRaw, text: caption, chatMeta })).catch((err) => {
-          logger.error(`[chat ${chatId}] onDeviceLaneMessage failed: ${(err as Error).message}`);
+          logger.error(`[chat ${chatId}] onDeviceLaneMessage failed: ${errorLabel(err)}`);
         });
       } catch (err) {
-        logger.error(`[chat ${chatId}] onDeviceLaneMessage failed: ${(err as Error).message}`);
+        logger.error(`[chat ${chatId}] onDeviceLaneMessage failed: ${errorLabel(err)}`);
       }
       return;
     }
@@ -2020,7 +2021,7 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
           await client.handOff(identity.apiKey, asker.roomId, senderId, reason);
         } catch (err) {
           pendingConsultHandoffs.delete(mapKey(asker.roomId));
-          logger.error(`[chat ${asker.roomId}] auto hand-off on floor request failed: ${(err as Error).message}`);
+          logger.error(`[chat ${asker.roomId}] auto hand-off on floor request failed: ${errorLabel(err)}`);
         }
       }
       return;
@@ -2065,7 +2066,7 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
         try {
           await options.onWorkCancel({ identity, workId: cancelWorkId, chatId: cancelRoomId, laneId: chatId, sender: senderRaw });
         } catch (err) {
-          logger.error(`[chat ${chatId}] onWorkCancel failed: ${(err as Error).message}`);
+          logger.error(`[chat ${chatId}] onWorkCancel failed: ${errorLabel(err)}`);
         }
       }
       return;
@@ -2199,10 +2200,10 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
         session.updatedAt = Date.now();
         await sessionStore.put(identity.saltAppId, chatId, session);
       } catch (err) {
-        logger.error(`[session] persisting ${chatId} failed: ${(err as Error).message}`);
+        logger.error(`[session] persisting ${chatId} failed: ${errorLabel(err)}`);
       }
     } catch (err) {
-      logger.error(`[chat ${chatId}] onMessage failed: ${(err as Error).message}`);
+      logger.error(`[chat ${chatId}] onMessage failed: ${errorLabel(err)}`);
       // Discard any trail entries a partial run recorded -- there's no
       // reply for them to ride on, and they must not leak onto the next one.
       delegations.drainTrail(identity.saltAppId, chatId);
@@ -2244,7 +2245,7 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
         session,
       });
     } catch (err) {
-      logger.error(`[chat ${body.chat_id}] onCardInteraction failed: ${(err as Error).message}`);
+      logger.error(`[chat ${body.chat_id}] onCardInteraction failed: ${errorLabel(err)}`);
     }
   }
 
@@ -2298,7 +2299,7 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
         await options.onAppAction(Object.assign(ctx, { signal: new AbortController().signal }));
       }
     } catch (err) {
-      logger.error(`[app ${body.installation_id}] onAppAction failed: ${(err as Error).message}`);
+      logger.error(`[app ${body.installation_id}] onAppAction failed: ${errorLabel(err)}`);
     }
   }
 
@@ -2344,7 +2345,7 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
       await withTypingHeartbeat(identity, chatId, ctx, options.onInvoicePaid!);
       await persistSessionAfterReply(identity.saltAppId, chatId, session, repliesForSession);
     } catch (err) {
-      logger.error(`[chat ${chatId}] onInvoicePaid failed: ${(err as Error).message}`);
+      logger.error(`[chat ${chatId}] onInvoicePaid failed: ${errorLabel(err)}`);
     }
   }
 
@@ -2411,7 +2412,7 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
       await withTypingHeartbeat(identity, chatId, ctx, options.onChatOpened!);
       await persistSessionAfterReply(identity.saltAppId, chatId, session, repliesForSession);
     } catch (err) {
-      logger.error(`[chat ${chatId}] onChatOpened failed: ${(err as Error).message}`);
+      logger.error(`[chat ${chatId}] onChatOpened failed: ${errorLabel(err)}`);
     }
   }
 
@@ -2431,7 +2432,7 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
         body,
       });
     } catch (err) {
-      logger.error(`[user ${userId}] onMemberKeyChanged failed: ${(err as Error).message}`);
+      logger.error(`[user ${userId}] onMemberKeyChanged failed: ${errorLabel(err)}`);
     }
   }
 
@@ -2450,7 +2451,7 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
       try {
         consultTranscript = await buildConsultTranscript(identity, laneId);
       } catch (err) {
-        logger.error(`[chat ${chatId}] fetching consult transcript for hand-off failed: ${(err as Error).message}`);
+        logger.error(`[chat ${chatId}] fetching consult transcript for hand-off failed: ${errorLabel(err)}`);
       }
     }
 
@@ -2490,7 +2491,7 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
       await withTypingHeartbeat(identity, chatId, ctx, options.onHandoffConfirmed!);
       await persistSessionAfterReply(identity.saltAppId, chatId, session, repliesForSession);
     } catch (err) {
-      logger.error(`[chat ${chatId}] onHandoffConfirmed failed: ${(err as Error).message}`);
+      logger.error(`[chat ${chatId}] onHandoffConfirmed failed: ${errorLabel(err)}`);
     }
   }
 
@@ -2522,7 +2523,7 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
     try {
       session = (await sessionStore.get(identity.saltAppId, chatId)) ?? sessions.emptySession(chatId, chatId);
     } catch (err) {
-      logger.error(`[session] loading ${chatId} failed: ${(err as Error).message}`);
+      logger.error(`[session] loading ${chatId} failed: ${errorLabel(err)}`);
       session = sessions.emptySession(chatId, chatId);
     }
     const note = sessions.extractSessionNote(context);
@@ -2532,7 +2533,7 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
       try {
         await sessionStore.put(identity.saltAppId, chatId, session);
       } catch (err) {
-        logger.error(`[session] persisting handed-off note for ${chatId} failed: ${(err as Error).message}`);
+        logger.error(`[session] persisting handed-off note for ${chatId} failed: ${errorLabel(err)}`);
       }
     }
     context = sessions.stripSessionNoteLines(context);
@@ -2564,7 +2565,7 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
       await withTypingHeartbeat(identity, chatId, ctx, options.onHandoffReceived!);
       await persistSessionAfterReply(identity.saltAppId, chatId, session, repliesForSession);
     } catch (err) {
-      logger.error(`[chat ${chatId}] onHandoffReceived failed: ${(err as Error).message}`);
+      logger.error(`[chat ${chatId}] onHandoffReceived failed: ${errorLabel(err)}`);
     }
   }
 
@@ -2595,7 +2596,7 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
     try {
       await options.onMailGrantChanged({ identity, holderId: parsed.holder_id, paused: parsed.paused, changed: parsed.changed, changedAt: parsed.changed_at, body: parsed });
     } catch (err) {
-      logger.error(`onMailGrantChanged failed: ${(err as Error).message}`);
+      logger.error(`onMailGrantChanged failed: ${errorLabel(err)}`);
     }
   }
 
@@ -2620,7 +2621,7 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
         body,
       });
     } catch (err) {
-      logger.error(`[chat ${chatId}] onStopTurn failed: ${(err as Error).message}`);
+      logger.error(`[chat ${chatId}] onStopTurn failed: ${errorLabel(err)}`);
     }
   }
 
@@ -2644,7 +2645,7 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
       sealedPayload: wake.sealed_payload,
       });
     } catch (err) {
-      logger.error(`[wake ${String(wake.idempotency_key)}] onWake failed: ${(err as Error).message}`);
+      logger.error(`[wake ${String(wake.idempotency_key)}] onWake failed: ${errorLabel(err)}`);
     }
   }
 
@@ -2657,7 +2658,7 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
     try {
       await options.onEmailReceived({ identity, email, holderId: email.holder_id, aliasWake: email.alias_wake, needsOk: email.alias_wake?.needs_ok === true });
     } catch (err) {
-      logger.error(`[mail ${String(email.message_id)}] onEmailReceived failed: ${(err as Error).message}`);
+      logger.error(`[mail ${String(email.message_id)}] onEmailReceived failed: ${errorLabel(err)}`);
     }
   }
 
@@ -2686,7 +2687,7 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
     try {
       await options.onMandateOffered(ctx);
     } catch (err) {
-      logger.error(`[mandate ${mandate.id}] onMandateOffered failed: ${(err as Error).message}`);
+      logger.error(`[mandate ${mandate.id}] onMandateOffered failed: ${errorLabel(err)}`);
     }
   }
 
@@ -2711,7 +2712,7 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
         body,
       });
     } catch (err) {
-      logger.error(`[mandate ${String(mandateId)}] onStrategyTuned failed: ${(err as Error).message}`);
+      logger.error(`[mandate ${String(mandateId)}] onStrategyTuned failed: ${errorLabel(err)}`);
     }
   }
 
@@ -2732,7 +2733,7 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
         body,
       });
     } catch (err) {
-      logger.error(`[mandate ${String(mandateId)}] onStrategyTuneDeclined failed: ${(err as Error).message}`);
+      logger.error(`[mandate ${String(mandateId)}] onStrategyTuneDeclined failed: ${errorLabel(err)}`);
     }
   }
 
@@ -2757,7 +2758,7 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
         body,
       });
     } catch (err) {
-      logger.error(`[mandate ${String(mandateId)}] onStrategyTuneCleared failed: ${(err as Error).message}`);
+      logger.error(`[mandate ${String(mandateId)}] onStrategyTuneCleared failed: ${errorLabel(err)}`);
     }
   }
 
@@ -2772,7 +2773,7 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
     try {
       await options.onUnhandledEvent({ identity, type, body });
     } catch (err) {
-      logger.error(`[webhook] onUnhandledEvent for "${type}" failed: ${(err as Error).message}`);
+      logger.error(`[webhook] onUnhandledEvent for "${type}" failed: ${errorLabel(err)}`);
     }
   }
 
@@ -2793,7 +2794,7 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
         body,
       });
     } catch (err) {
-      logger.error(`[webhook] onAccountGone failed: ${(err as Error).message}`);
+      logger.error(`[webhook] onAccountGone failed: ${errorLabel(err)}`);
     }
   }
 
@@ -2821,7 +2822,7 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
     try {
       await (handler as (ctx: { identity: AgentIdentity; mandate: Mandate }) => Promise<void> | void)(ctx);
     } catch (err) {
-      logger.error(`[mandate ${mandate.id}] onMandate${kind[0].toUpperCase()}${kind.slice(1)} failed: ${(err as Error).message}`);
+      logger.error(`[mandate ${mandate.id}] onMandate${kind[0].toUpperCase()}${kind.slice(1)} failed: ${errorLabel(err)}`);
     }
   }
 
@@ -2849,7 +2850,7 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
         body,
       });
     } catch (err) {
-      logger.error(`onGrantDecided failed: ${(err as Error).message}`);
+      logger.error(`onGrantDecided failed: ${errorLabel(err)}`);
     }
   }
 
@@ -2866,7 +2867,7 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
     try {
       await options.onApprovalRequested(ctx);
     } catch (err) {
-      logger.error(`[exercise ${exercise.id}] onApprovalRequested failed: ${(err as Error).message}`);
+      logger.error(`[exercise ${exercise.id}] onApprovalRequested failed: ${errorLabel(err)}`);
     }
   }
 
@@ -2880,7 +2881,7 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
       try {
         words = await pgp.decrypt(wordsArmored, identity.privateKey, pgpPassphrase);
       } catch (err) {
-        logger.error(`[exercise ${exercise.id}] could not decrypt the approved words: ${(err as Error).message}`);
+        logger.error(`[exercise ${exercise.id}] could not decrypt the approved words: ${errorLabel(err)}`);
       }
     }
     const askedWords = str(sum.asked_words);
@@ -2908,7 +2909,7 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
     try {
       await options.onApprovalDecided({ identity, exercise, approved: exercise.decision === "approved", ask: await approvalDecidedAsk(identity, exercise) });
     } catch (err) {
-      logger.error(`[exercise ${exercise.id}] onApprovalDecided failed: ${(err as Error).message}`);
+      logger.error(`[exercise ${exercise.id}] onApprovalDecided failed: ${errorLabel(err)}`);
     }
   }
 
@@ -2935,7 +2936,7 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
     try {
       await options.onDeviceSessionEnded(ctx);
     } catch (err) {
-      logger.error(`[device session ${sessionId}] onDeviceSessionEnded failed: ${(err as Error).message}`);
+      logger.error(`[device session ${sessionId}] onDeviceSessionEnded failed: ${errorLabel(err)}`);
     }
   }
 
@@ -2967,7 +2968,7 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
       await options.onDeviceBack(ctx);
       if (chatId != null && session) await persistSessionAfterReply(identity.saltAppId, chatId, session, repliesForSession);
     } catch (err) {
-      logger.error(`[device ${body.device_id}] onDeviceBack failed: ${(err as Error).message}`);
+      logger.error(`[device ${body.device_id}] onDeviceBack failed: ${errorLabel(err)}`);
     }
   }
 
@@ -2994,7 +2995,7 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
     try {
       await options.onDescribeYourself(ctx);
     } catch (err) {
-      logger.error(`[agent ${agent?.id}] onDescribeYourself failed: ${(err as Error).message}`);
+      logger.error(`[agent ${agent?.id}] onDescribeYourself failed: ${errorLabel(err)}`);
     }
   }
 
@@ -3066,7 +3067,7 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
           body,
         });
       } catch (err) {
-        logger.error(`[call ${callId}] onWatchEvent failed: ${(err as Error).message}`);
+        logger.error(`[call ${callId}] onWatchEvent failed: ${errorLabel(err)}`);
       }
       return;
     }
@@ -3084,7 +3085,7 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
         body,
       });
     } catch (err) {
-      logger.error(`[call ${callId}] onDeviceCall failed: ${(err as Error).message}`);
+      logger.error(`[call ${callId}] onDeviceCall failed: ${errorLabel(err)}`);
     }
   }
 
@@ -3183,6 +3184,12 @@ export function createWebhookServer(options: WebhookServerOptions): { app: Expre
     }),
   );
 
+  // Express prints a body it could not parse, snippet and all. Answer it here.
+  app.use((err: Error & { status?: number }, _req: Request, res: Response, _next: NextFunction) => {
+    logger.error(`[webhook] unreadable request: ${errorLabel(err)}`);
+    res.status(err.status || 400).json({ error: "unreadable request" });
+  });
+
   app.get("/health", (_req, res) => {
     res.json({
       status: "ok",
@@ -3216,10 +3223,10 @@ export function createWebhookServer(options: WebhookServerOptions): { app: Expre
         }
         res.status(200).json({ status: "accepted" });
         const headerAgentId = req.get("X-Salt-Agent-Id") || undefined;
-        dispatcher.dispatch(req.body, headerAgentId).catch((err) => logger.error(`[webhook] unhandled error: ${(err as Error).message}`));
+        dispatcher.dispatch(req.body, headerAgentId).catch((err) => logger.error(`[webhook] unhandled error: ${errorLabel(err)}`));
       })
       .catch((err) => {
-        logger.error(`[webhook] verification failed: ${(err as Error).message}`);
+        logger.error(`[webhook] verification failed: ${errorLabel(err)}`);
         res.status(401).json({ error: "invalid signature" });
       });
   });

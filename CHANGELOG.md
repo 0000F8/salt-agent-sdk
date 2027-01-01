@@ -5,6 +5,10 @@ history. Starting here, notable changes to `salt-agent-sdk` are recorded
 against the version they ship in; `package.json`'s `version` is bumped
 separately from this file.
 
+## Unreleased
+
+- **Logs no longer hold error messages.** An error's message can quote message text (a JSON parse error quotes its input; a handler's error can quote anything), and Salt is end-to-end encrypted. Every SDK log line now gives the error's class, status, code, Salt API call and first stack frame. An unreadable webhook request answers 400 and logs one line. `SALT_LOG_ERROR_MESSAGES=1` adds messages back for local debugging.
+
 ## 0.50.0 — 2027-01-01
 
 - **Do these accounts still exist (Salt 0.300.10).** `client.accountsExist(apiKey, ids)`, `accountsExistWith` and the action `accounts_exist`: `{exist, gone}`, split over 100; 422s throw `AccountsExistError`. A 404 means the server is older: cannot tell.

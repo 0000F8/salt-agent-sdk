@@ -91,5 +91,5 @@ test("an unknown event type, or a cleared event with no handler, reaches onUnhan
   await dispatcherWith({}, logs).dispatch({ type: "something_new" }, "agent-1");
   assert.match(logs[0], /no handler for event type "something_new"/);
   await dispatcherWith({ onUnhandledEvent: () => { throw new Error("boom"); } }, logs).dispatch({ type: "something_new" }, "agent-1");
-  assert.match(logs[1], /boom/);
+  assert.match(logs[1], /failed: Error at=/);
 });

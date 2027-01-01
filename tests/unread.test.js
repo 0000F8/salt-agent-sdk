@@ -206,7 +206,7 @@ test("a throwing onUnreadChanged is logged and the next event still arrives", as
   for (const id of ["a", "b"]) server.send(JSON.stringify({ identifier: JSON.stringify(ident), message: { type: "live", topic: "unread", action: "changed", id, data: {}, at: "t" } }));
   await waitFor(() => heard.length === 1);
   assert.deepStrictEqual(heard, ["b"]);
-  assert.ok(errors.some((e) => /onUnreadChanged failed: boom/.test(e)));
+  assert.ok(errors.some((e) => /onUnreadChanged failed: Error/.test(e)));
 });
 
 test("onConnected fires on each confirmed subscription: first=true once, then first=false after a dropped connection reconnects", async (t) => {
@@ -248,7 +248,7 @@ test("onConnected fires on each confirmed subscription: first=true once, then fi
   sockets[0].terminate(); // the drop
   await waitFor(() => connected.length === 2);
   assert.deepStrictEqual(connected[1], { first: false, connection: 2 });
-  assert.ok(errors.some((e) => /onConnected failed: boom/.test(e)), "a throwing handler is logged and the reconnect still happened");
+  assert.ok(errors.some((e) => /onConnected failed: Error/.test(e)), "a throwing handler is logged and the reconnect still happened");
 
   // live frames flow again on the new connection
   const ident = JSON.stringify({ channel: "AgentUpdatesChannel" });

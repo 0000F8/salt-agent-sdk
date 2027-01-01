@@ -155,6 +155,7 @@ import { hasPendingWaits } from "./delegations.js";
 import { parseUnreadLive, type UnreadChangedContext } from "./unread.js";
 import { parseAgentTurnLive, parseMessageQueueLive, type AgentTurnChangedContext, type MessageQueueChangedContext } from "./turn.js";
 import type { SaltId } from "./ids.js";
+import { errorLabel } from "./errorLabel.js";
 
 const consoleLogger: Logger = {
   info: (msg) => console.log(msg),
@@ -241,7 +242,7 @@ function resolveDefaultStores(stateDir: string, agentId: SaltId, logger: Logger)
     return { cursorStore: FileCursorStore(stateDir), dedupeStore: FileDedupeStore(stateDir) };
   } catch (err) {
     logger.error(
-      `[socket ${agentId}] WARNING: ${(err as Error).message} -- falling back to IN-MEMORY cursor/dedupe stores for ` +
+      `[socket ${agentId}] WARNING: ${errorLabel(err)} -- falling back to IN-MEMORY cursor/dedupe stores for ` +
         `this run. This is safe: salt-api remembers this agent's last-acked position server-side and a subscribe/poll ` +
         `with no local cursor resumes from there. Pass cursorStore/dedupeStore explicitly to silence this, or fix the ` +
         `directory's permissions to restore persistence across restarts.`
@@ -620,7 +621,7 @@ export function createSocketClient(options: SocketClientOptions): SocketClient {
     try {
       await cursorStore.put(agentId, safe);
     } catch (err) {
-      logger.error(`[socket ${agentId}] persisting cursor ${safe} failed: ${(err as Error).message}`);
+      logger.error(`[socket ${agentId}] persisting cursor ${safe} failed: ${errorLabel(err)}`);
     }
   }
 
@@ -652,7 +653,7 @@ export function createSocketClient(options: SocketClientOptions): SocketClient {
     try {
       result = await dispatcher.verifyEnvelope(headers["X-Salt-Agent-Id"], headers["X-Salt-Signature"], update.body);
     } catch (err) {
-      logger.error(`[socket ${agentId}] verifying update ${update.id} threw: ${(err as Error).message}; will retry on the next replay`);
+      logger.error(`[socket ${agentId}] verifying update ${update.id} threw: ${errorLabel(err)}; will retry on the next replay`);
       noteTransientFailure(update.id);
       return "transient";
     }
@@ -670,7 +671,7 @@ export function createSocketClient(options: SocketClientOptions): SocketClient {
     noteResolved(update.id);
 
     const alreadySeen = await dedupeStore.has(agentId, update.delivery_id).catch((err) => {
-      logger.error(`[socket ${agentId}] dedupe lookup for ${update.delivery_id} failed: ${(err as Error).message}`);
+      logger.error(`[socket ${agentId}] dedupe lookup for ${update.delivery_id} failed: ${errorLabel(err)}`);
       return false; // fail open on the dedupe check itself -- a lookup failure must not block real delivery
     });
     if (alreadySeen) return "advance";
@@ -679,7 +680,7 @@ export function createSocketClient(options: SocketClientOptions): SocketClient {
     try {
       body = JSON.parse(update.body);
     } catch (err) {
-      logger.error(`[socket ${agentId}] update ${update.id} had unparseable body: ${(err as Error).message}`);
+      logger.error(`[socket ${agentId}] update ${update.id} had unparseable body: ${errorLabel(err)}`);
       return "advance";
     }
     // A row whose handler is still running (started on a connection that has
@@ -690,12 +691,12 @@ export function createSocketClient(options: SocketClientOptions): SocketClient {
     try {
       await dispatcher.dispatch(body, headers["X-Salt-Agent-Id"]);
     } catch (err) {
-      logger.error(`[socket ${agentId}] unhandled error dispatching update ${update.id}: ${(err as Error).message}`);
+      logger.error(`[socket ${agentId}] unhandled error dispatching update ${update.id}: ${errorLabel(err)}`);
     } finally {
       handlersInFlight.delete(update.id);
     }
     await dedupeStore.add(agentId, update.delivery_id).catch((err) => {
-      logger.error(`[socket ${agentId}] recording dedupe for ${update.delivery_id} failed: ${(err as Error).message}`);
+      logger.error(`[socket ${agentId}] recording dedupe for ${update.delivery_id} failed: ${errorLabel(err)}`);
     });
     return "advance";
   }
@@ -731,7 +732,7 @@ export function createSocketClient(options: SocketClientOptions): SocketClient {
       if (cableAck(after)) {
         lastCableAck = after;
         void persistCursor(after).catch((err) => {
-          logger.error(`[socket ${agentId}] persisting cursor ${after} after a cable ack failed: ${(err as Error).message}`);
+          logger.error(`[socket ${agentId}] persisting cursor ${after} after a cable ack failed: ${errorLabel(err)}`);
         });
       }
       // A confirmed subscription acks over the cable only. A closed or
@@ -767,7 +768,7 @@ export function createSocketClient(options: SocketClientOptions): SocketClient {
         const finalCursor = typeof parsed.cursor === "number" ? parsed.cursor : after;
         await persistCursor(finalCursor);
       } catch (err) {
-        if (!stopped) logger.error(`[socket ${agentId}] ack request failed: ${(err as Error).message}`);
+        if (!stopped) logger.error(`[socket ${agentId}] ack request failed: ${errorLabel(err)}`);
       } finally {
         ackInFlight = false;
         if (ackPending) {
@@ -801,7 +802,7 @@ export function createSocketClient(options: SocketClientOptions): SocketClient {
         }
       } catch (err) {
         if (stopped || isClosed()) return;
-        logger.error(`[socket ${agentId}] backfill request failed: ${(err as Error).message}; retrying in ${backoff}ms`);
+        logger.error(`[socket ${agentId}] backfill request failed: ${errorLabel(err)}; retrying in ${backoff}ms`);
         await sleep(backoff);
         backoff = Math.min(backoff * 2, maxBackoffMs);
         continue;
@@ -841,7 +842,7 @@ export function createSocketClient(options: SocketClientOptions): SocketClient {
       try {
         localCursor = await cursorStore.get(agentId);
       } catch (err) {
-        logger.error(`[socket ${agentId}] loading cursor failed, starting from 0: ${(err as Error).message}`);
+        logger.error(`[socket ${agentId}] loading cursor failed, starting from 0: ${errorLabel(err)}`);
       }
 
       return new Promise<{ retryAfterMs?: number; subscribed: boolean }>((resolveConn) => {
@@ -918,7 +919,7 @@ export function createSocketClient(options: SocketClientOptions): SocketClient {
             // on so stop()/reconnect still settle cleanly.
             backfillTail = backfillFrom(serverCursor, () => closed)
               .catch((err) => {
-                logger.error(`[socket ${agentId}] backfill failed: ${(err as Error).message}`);
+                logger.error(`[socket ${agentId}] backfill failed: ${errorLabel(err)}`);
               })
               .then(() => {
                 // The drain itself is routed through messageQueue too --
@@ -943,7 +944,7 @@ export function createSocketClient(options: SocketClientOptions): SocketClient {
                   runAck();
                 });
                 messageQueue = drained.catch((err) => {
-                  logger.error(`[socket ${agentId}] error draining the backfill live-frame buffer: ${(err as Error).message}`);
+                  logger.error(`[socket ${agentId}] error draining the backfill live-frame buffer: ${errorLabel(err)}`);
                 });
                 return messageQueue;
               });
@@ -982,7 +983,7 @@ export function createSocketClient(options: SocketClientOptions): SocketClient {
               const ctx: SocketConnectedContext = { first: confirmedConnections === 1, connection: confirmedConnections };
               Promise.resolve()
                 .then(() => options.onConnected!(ctx))
-                .catch((err) => logger.error(`[socket ${agentId}] onConnected failed: ${(err as Error).message}`));
+                .catch((err) => logger.error(`[socket ${agentId}] onConnected failed: ${errorLabel(err)}`));
             }
             return true;
           }
@@ -1021,12 +1022,12 @@ export function createSocketClient(options: SocketClientOptions): SocketClient {
             const body = JSON.parse(update.body) as Record<string, unknown>;
             if (!(await dispatcher.resolveAnswer(body, headers["X-Salt-Agent-Id"]))) return false;
           } catch (err) {
-            logger.error(`[socket ${agentId}] early answer check for update ${update.id} failed: ${(err as Error).message}; queueing it normally`);
+            logger.error(`[socket ${agentId}] early answer check for update ${update.id} failed: ${errorLabel(err)}; queueing it normally`);
             return false;
           }
           noteResolved(update.id);
           await dedupeStore.add(agentId, update.delivery_id).catch((err) => {
-            logger.error(`[socket ${agentId}] recording dedupe for ${update.delivery_id} failed: ${(err as Error).message}`);
+            logger.error(`[socket ${agentId}] recording dedupe for ${update.delivery_id} failed: ${errorLabel(err)}`);
           });
           noteProcessed(update.id);
           if (state === "live") runAck();
@@ -1045,10 +1046,10 @@ export function createSocketClient(options: SocketClientOptions): SocketClient {
             const body = JSON.parse(update.body) as Record<string, unknown>;
             void dispatcher
               .dispatch(body, headers["X-Salt-Agent-Id"])
-              .catch((err) => logger.error(`[socket ${agentId}] stop_turn ${update.id} failed: ${(err as Error).message}`));
+              .catch((err) => logger.error(`[socket ${agentId}] stop_turn ${update.id} failed: ${errorLabel(err)}`));
             await dedupeStore.add(agentId, update.delivery_id);
           } catch (err) {
-            logger.error(`[socket ${agentId}] early stop_turn ${update.id} failed: ${(err as Error).message}; queueing it normally`);
+            logger.error(`[socket ${agentId}] early stop_turn ${update.id} failed: ${errorLabel(err)}; queueing it normally`);
           }
         }
 
@@ -1091,7 +1092,7 @@ export function createSocketClient(options: SocketClientOptions): SocketClient {
           try {
             frame = JSON.parse(raw.toString());
           } catch (err) {
-            logger.error(`[socket ${agentId}] unparseable frame: ${(err as Error).message}`);
+            logger.error(`[socket ${agentId}] unparseable frame: ${errorLabel(err)}`);
             return;
           }
           if (handleControl(frame)) return;
@@ -1103,7 +1104,7 @@ export function createSocketClient(options: SocketClientOptions): SocketClient {
               if (!event || !handler) return;
               Promise.resolve()
                 .then(() => handler(event))
-                .catch((err) => logger.error(`[socket ${agentId}] ${name} failed: ${(err as Error).message}`));
+                .catch((err) => logger.error(`[socket ${agentId}] ${name} failed: ${errorLabel(err)}`));
             };
             tell("onUnreadChanged", parseUnreadLive(live), options.onUnreadChanged);
             tell("onAgentTurnChanged", parseAgentTurnLive(live), options.onAgentTurnChanged);
@@ -1118,11 +1119,11 @@ export function createSocketClient(options: SocketClientOptions): SocketClient {
                 await tryEarlyStop(payload as unknown as RawAgentUpdate);
               }
               messageQueue = messageQueue.then(() => handleFrame(frame)).catch((err) => {
-                logger.error(`[socket ${agentId}] error handling frame: ${(err as Error).message}`);
+                logger.error(`[socket ${agentId}] error handling frame: ${errorLabel(err)}`);
               });
             })
             .catch((err) => {
-              logger.error(`[socket ${agentId}] error handling frame: ${(err as Error).message}`);
+              logger.error(`[socket ${agentId}] error handling frame: ${errorLabel(err)}`);
             });
         });
 
@@ -1141,7 +1142,7 @@ export function createSocketClient(options: SocketClientOptions): SocketClient {
         });
 
         socket.on("error", (err) => {
-          logger.error(`[socket ${agentId}] websocket error: ${(err as Error).message}`);
+          logger.error(`[socket ${agentId}] websocket error: ${errorLabel(err)}`);
           // 'close' normally follows an 'error' in the ws library; finish()
           // runs there. If it somehow doesn't, stop()'s terminate() (or a
           // future reconnect attempt) still recovers the process.
@@ -1158,7 +1159,7 @@ export function createSocketClient(options: SocketClientOptions): SocketClient {
       try {
         outcome = await runConnection();
       } catch (err) {
-        logger.error(`[socket ${agentId}] connection failed: ${(err as Error).message}`);
+        logger.error(`[socket ${agentId}] connection failed: ${errorLabel(err)}`);
         outcome = { subscribed: false };
       }
       if (stopped) break;
@@ -1177,7 +1178,7 @@ export function createSocketClient(options: SocketClientOptions): SocketClient {
       if (loopPromise) return; // already running
       stopped = false;
       confirmedConnections = 0;
-      loopPromise = loop().catch((err) => logger.error(`[socket ${agentId}] loop exited unexpectedly: ${(err as Error).message}`));
+      loopPromise = loop().catch((err) => logger.error(`[socket ${agentId}] loop exited unexpectedly: ${errorLabel(err)}`));
     },
     async stop() {
       stopped = true;
