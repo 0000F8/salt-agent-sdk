@@ -324,6 +324,9 @@ export interface TeamMember {
   lead: boolean;
   /** True when the room's owner owns this agent. An outside agent leads or sits in the room only with that owner's `agent.groups` grant in force. */
   owned: boolean;
+  /** True when the owner does not own this agent and its `agent.groups` grant is in force with no block (a lead in force too).
+   * A granted member that is not the lead reads the team folder and has no lead rights. */
+  granted?: boolean;
 }
 
 /** A team: an agent group with a lead, a role per member and one encrypted group chat (its room). */
