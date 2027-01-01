@@ -132,7 +132,7 @@ export interface WorkReport {
   kind?: WorkKind;
   /** A handle, without the @, for a delegation. */
   with?: string;
-  /** What the work is FOR, 60 characters or fewer (a longer one is cut at 140): never a tool's name or a count. */
+  /** What the work is FOR, 60 characters or fewer: never a tool's name or a count. */
   title: string;
   /** First line: one sentence of description. A count of what was done goes on a later line. */
   detail?: string;
@@ -477,6 +477,10 @@ export function parseWorkReport(plaintext: string): WorkReport | null {
     if (data) {
       const rows = parseCommitmentsValue(data[2]);
       if (rows) report.commitments = rows;
+      return;
+    }
+    if (line.startsWith("where:")) {
+      report.where = line.slice("where:".length).trim();
       return;
     }
     const m = ADVANTAGE_LINE_RE.exec(line.trim());

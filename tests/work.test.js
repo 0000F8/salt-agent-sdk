@@ -304,3 +304,10 @@ test("the current step is the where: line, under the title", () => {
   const text = sdk.formatWorkReport({ id: "w_1", status: "running", title: "Render the six Keeper shots", detail: "Shot 3 of 6 is rendering.", where: "3 of 6" });
   assert.deepStrictEqual(text.split("\n").slice(1), ["Render the six Keeper shots", "where: 3 of 6", "Shot 3 of 6 is rendering."]);
 });
+
+test("where: round-trips", () => {
+  const text = sdk.formatWorkReport({ id: "w_1", status: "running", title: "Render the six Keeper shots", detail: "Shot 3 of 6 is rendering.", where: "3 of 6" });
+  const parsed = sdk.parseWorkReport(text);
+  assert.equal(parsed.where, "3 of 6");
+  assert.equal(parsed.detail, "Shot 3 of 6 is rendering.");
+});
