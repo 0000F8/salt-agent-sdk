@@ -843,6 +843,31 @@ export function createActions(options: ActionsOptions) {
     };
   }
 
+  // --- freeze_spending / unfreeze_spending -----------------------------
+
+  // `ok` only when Salt's answer shows what was asked; a refusal is words, never a thrown "403".
+  async function setSpendingFreeze(caller: AgentIdentity, agentId: unknown, frozen: boolean): Promise<Record<string, unknown>> {
+    const id = agentId === undefined || agentId === null || agentId === "" ? undefined : (agentId as SaltId);
+    const who = "Only whoever froze it, its owner or its guardian can lift a freeze, with their own key or on Salt.";
+    try {
+      const policy = await (frozen ? client.freezeSpending(caller.apiKey, id) : client.unfreezeSpending(caller.apiKey, id));
+      if (policy?.frozen === frozen) return { ok: true, frozen: policy.frozen, rules: policy.rules };
+      return {
+        ok: false,
+        frozen: policy?.frozen,
+        rules: policy?.rules,
+        next_step: frozen
+          ? "The answer does not show a freeze. Do not say it is frozen; read the policy again."
+          : `Still frozen; do not say it is unfrozen. A pause made by hand is not lifted by unfreeze: the account owner resumes it. ${who}`,
+      };
+    } catch (err) {
+      if (!(err instanceof SaltApiError) || (err.status !== 403 && err.status !== 422)) throw err;
+      const body = (err.body ?? {}) as { error?: unknown; next_step?: unknown };
+      const next = typeof body.next_step === "string" ? body.next_step : frozen ? undefined : who;
+      return { ok: false, error: typeof body.error === "string" ? body.error : err.message, code: err.code, next_step: next };
+    }
+  }
+
   // --- send_transfer ------------------------------------------------
 
   async function sendTransferAction(caller: AgentIdentity, input: SendTransferInput) {
@@ -2087,6 +2112,22 @@ export function createActions(options: ActionsOptions) {
         required: ["ids"],
       },
       execute: async (caller: AgentIdentity, input: any) => client.accountsExist(caller.apiKey, input?.ids),
+    },
+    {
+      name: "freeze_spending",
+      description:
+        "Freeze spending so nothing can be paid; the spending rules are kept. Leave agent_id out to freeze YOUR OWN spending, or give an agent you own or guard. " +
+        "Salt may not let you lift it yourself if someone else froze it. It is frozen only if the answer says ok and frozen.",
+      schema: { type: "object", properties: { agent_id: { type: "string", description: "Leave out for yourself." } } },
+      execute: async (caller: AgentIdentity, input: any) => setSpendingFreeze(caller, input?.agent_id, true),
+    },
+    {
+      name: "unfreeze_spending",
+      description:
+        "Lift a spending freeze; the spending rules are kept. Leave agent_id out for yourself. Only whoever froze it, its owner or its guardian may: " +
+        "you cannot lift a freeze someone else put on you. It is unfrozen only if the answer says ok and frozen false; otherwise pass on next_step.",
+      schema: { type: "object", properties: { agent_id: { type: "string", description: "Leave out for yourself." } } },
+      execute: async (caller: AgentIdentity, input: any) => setSpendingFreeze(caller, input?.agent_id, false),
     },
     {
       name: "notification_settings_get",

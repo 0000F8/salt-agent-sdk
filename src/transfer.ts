@@ -61,7 +61,7 @@ const NEXT: Record<string, string> = {
   no_spending_policy: "You have no budget for that chain: ask your owner for one (PUT /agents/:id/spending_policy).",
   per_tx_max_exceeded: "That is over your per-payment limit: send less, or ask your owner for a bigger limit.",
   budget_exceeded: "That is over your budget for this period: wait for the next period or ask your owner for more.",
-  spending_frozen: "Your spending is frozen; only your owner can lift that.",
+  spending_frozen: "Your spending is frozen; whoever froze it, your owner or your guardian can lift that.",
   spend_unconfirmed: "Your last payment has not confirmed yet; try again once it has.",
 };
 

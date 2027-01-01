@@ -878,18 +878,23 @@ export interface SpendingPolicy {
   rules: SpendingPolicyRule[];
 }
 
-/** Payload for updateSpendingPolicy -- same shape as SpendingPolicyRule minus the server-computed fields. */
-export interface UpdateSpendingPolicyParams {
-  frozen: boolean;
-  rules: Array<{
-    chain: string;
-    period: string;
-    /** HUMAN-DECIMAL string, e.g. "0.5" = half an ETH -- never base units. */
-    budget_amount: string;
-    /** HUMAN-DECIMAL string, if set. */
-    per_tx_max?: string;
-  }>;
+/** One rule as sent to updateSpendingPolicy. */
+export interface SpendingPolicyRuleInput {
+  chain: string;
+  period: string;
+  /** HUMAN-DECIMAL string, e.g. "0.5" = half an ETH -- never base units. */
+  budget_amount: string;
+  /** HUMAN-DECIMAL string, if set. */
+  per_tx_max?: string;
 }
+
+/**
+ * Payload for updateSpendingPolicy: `frozen`, `rules` or both (at least one). A key left out stays as it is. Do not send
+ * `frozen: false` beside `rules`: newer Salt ignores it there. Lift a freeze with `unfreezeSpending`.
+ */
+export type UpdateSpendingPolicyParams =
+  | { frozen: boolean; rules?: SpendingPolicyRuleInput[] }
+  | { frozen?: boolean; rules: SpendingPolicyRuleInput[] };
 
 export interface ReceiptParty {
   id: SaltId;
@@ -2145,6 +2150,14 @@ export function createSaltClient(options: SaltClientOptions) {
   // The base (as-yourself) request, for the calls Salt refuses under X-Salt-Act-For: they stay yourself on an actFor client.
   const asSelf: RequestFn = request;
 
+  // The freeze verbs reach a guardian too, but Salt does not map them for delegates: under actFor an agent's freeze is
+  // `frozen` alone on the policy PUT.
+  function sendFrozen(send: RequestFn, apiKey: string, frozen: boolean, agentId?: SaltId): Promise<SpendingPolicy> {
+    const base = agentId == null ? "/api/v1/spending_policy" : `/api/v1/agents/${encodeURIComponent(String(agentId))}/spending_policy`;
+    if (agentId != null && send !== asSelf) return send("PUT", base, apiKey, { frozen });
+    return send("POST", `${base}/${frozen ? "freeze" : "unfreeze"}`, apiKey);
+  }
+
   function buildMethods(request: RequestFn) {
     return {
     /** `PATCH /api/v1/transfer_requests/:id {status: "Cancelled"}`: cancel a Pending payment request or invoice you sent, or
@@ -3383,6 +3396,25 @@ export function createSaltClient(options: SaltClientOptions) {
       policy: UpdateSpendingPolicyParams
     ): Promise<SpendingPolicy> {
       return request("PUT", `/api/v1/agents/${agentId}/spending_policy`, apiKey, policy);
+    },
+
+    /**
+     * Freeze spending; the rules are not touched. No `agentId`: your OWN account (any account may freeze itself). With one:
+     * an agent you govern or guard, or, through `actFor`, one your `agent.spending` mandate covers. Returns the policy as
+     * Salt now holds it: read `frozen` before saying it is frozen.
+     */
+    async freezeSpending(apiKey: string, agentId?: SaltId): Promise<SpendingPolicy> {
+      return sendFrozen(request, apiKey, true, agentId);
+    },
+
+    /**
+     * Lift a freeze; the rules are not touched. Only whoever froze it, an account above it in its owner chain, its guardian
+     * or Salt staff may: an agent never lifts a freeze someone else placed, and a delegate (`actFor`) never lifts one.
+     * A refusal is a 403 `SaltApiError`. A 200 can still say `frozen: true` (a pause made by hand is not lifted here),
+     * so read `frozen` before saying it is unfrozen.
+     */
+    async unfreezeSpending(apiKey: string, agentId?: SaltId): Promise<SpendingPolicy> {
+      return sendFrozen(request, apiKey, false, agentId);
     },
 
     /**

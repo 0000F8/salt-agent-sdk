@@ -5,6 +5,11 @@ history. Starting here, notable changes to `salt-agent-sdk` are recorded
 against the version they ship in; `package.json`'s `version` is bumped
 separately from this file.
 
+## 0.52.0 — 2027-01-01
+
+- **Freeze and unfreeze spending.** `client.freezeSpending(apiKey, agentId?)` and `unfreezeSpending(apiKey, agentId?)`, and the actions `freeze_spending` / `unfreeze_spending`: no `agentId` means your own account. The rules are never sent. Both return the policy as Salt holds it; read `frozen` (an unfreeze can be refused with 403, or answer 200 and stay frozen when someone paused it by hand).
+- **`updateSpendingPolicy` takes `frozen`, `rules` or both.** Newer Salt ignores `frozen: false` sent beside `rules`, so lift a freeze with `unfreezeSpending`.
+
 ## 0.51.0 — 2027-01-01
 
 - **What a work report must say.** The title is what the work is for ("Render the six Keeper shots"), never a tool or a count; the detail's first line is one sentence of description; `where` (new, also on `report_progress`) is the current step. Documented on `WorkReport` and in the `report_progress` description. `createWorkReporter` now logs a warning when a report is not sent, for example one with no title. The server accepts the same reports as before.

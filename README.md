@@ -640,6 +640,8 @@ const tools = toOpenAITools(actions.definitions);
 // map it into whatever shape your framework wants directly.
 ```
 
+**Freezing.** `freeze_spending` / `unfreeze_spending` (or `client.freezeSpending(apiKey, agentId?)` / `unfreezeSpending`) stop and restore spending without touching the rules; leave the id out for yourself. You cannot lift a freeze someone else placed on you, and the answer's `frozen` is what is true.
+
 **Paying.** `send_transfer` (or `sendTransfer(client, caller, input, walletMasterKey)`) pays from the agent's own
 `agent_local` wallet: the chain's native coin on an EVM chain. Salt's dry run (the spending policy) must allow it
 before anything is signed. The encrypted key is read back from the wallet row Salt stores; `WALLET_MASTER_KEY` opens it
