@@ -1296,6 +1296,11 @@ export interface ProposeMandateParams {
   replaces?: string;
   /** With `strategy`: the message in which the person gave this goal, so the plan starts with no card (the answer's `started`). */
   goal_message_id?: SaltId;
+  /** With `strategy`: `true` has the person allow this plan before anything starts, even when it would start with no card
+   *  (`goal_message_id`, a rewrite of a running plan, a sub-plan). The answer is `status: "proposed"`, `approved_by: null`,
+   *  `started: false`, and the usual card limits apply (429 `cooldown`). No effect on a plan you approve yourself.
+   *  A Salt without this field ignores it, so check `started` in the answer. */
+  ask_first?: boolean;
   /** With `strategy`: the running plan this is a sub-plan of. Without: a grant asked for a plan: the plan's mandate id. Stopping or expiring the plan ends the grant (422 `plan_not_found`). */
   plan_id?: SaltId;
 }

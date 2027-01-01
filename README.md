@@ -427,6 +427,10 @@ const { exercises } = await client.mandates.exercises(myAgentApiKey, mandateId);
 await client.mandates.decide(ownerApiKey, exerciseId, "approve", "looks right");
 ```
 
+When you file a plan with `client.mandates.propose` (`grantor_id` + `strategy`), `ask_first: true` gives the person an
+approval card before anything starts, even for a plan that would start at once on their goal. The answer is
+`status: "proposed"`, `approved_by: null`, `started: false`.
+
 ### Mailbox grant and folder archives (0.42.0)
 
 ```ts
