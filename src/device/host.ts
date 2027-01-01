@@ -43,7 +43,6 @@ import {
   encodeDeviceMessage,
   MAX_COMMANDS_PER_SECOND,
   MAX_DEVICE_PLAINTEXT_BYTES,
-  DEVICE_SEND_FILE_MAX_BYTES,
   MAX_OBSERVE_PER_SECOND,
   MUTATING_OPS,
   decodePoint,
@@ -114,9 +113,10 @@ export interface DeviceHostHandlers {
    *  and returns the full result: `{settings, state, changed, refused}`. Refusals belong in
    *  `refused` (`unknown_setting`, `bad_value`, `declined`), not in a throw. Reads need no ask. */
   settings?(args: DeviceSettingsArgs): Promise<DeviceSettingsResult>;
-  /** `send: true` asks for the file as an encrypted attachment in the lane (`FileResult.sent`), up to
-   *  DEVICE_SEND_FILE_MAX_BYTES, instead of its bytes in the result. */
-  readFile(args: { path: string; send?: boolean }): Promise<FileResult>;
+  /** `send: true` asks for the file as an encrypted attachment in the lane (`FileResult.sent`), whatever its
+   *  size, instead of its bytes in the result. `ctx` is given then: call `progress` while uploading, so the
+   *  agent sees it move and does not give up. */
+  readFile(args: { path: string; send?: boolean }, ctx?: { progress(sentBytes: number, totalBytes: number): void }): Promise<FileResult>;
   writeFile(args: { path: string; content_b64: string }): Promise<HandlerResult>;
   /** Do ONE whole task (op `task`, capability `device.task`). Optional: a host without it
    *  answers `unsupported`. The host holds the device lock for the whole run. What comes back
@@ -506,6 +506,8 @@ export function createDeviceHost(
   const pendingCounts: Partial<Record<DeviceCountClass, number>> = {};
   let countsFlushQueued = false;
   // Tasks being run right now, by command id: `cancel` and the end of the session abort them.
+  /** `read_file {send: true}` uploads in flight: command id to its seq. */
+  const sending = new Map<string, number>();
   const runningTasks = new Map<string, AbortController>();
   // `amend` text by task command id, for a task running or queued behind another command. A task
   // drains its own with ctx.amends(); bounded so a flood cannot grow it.
@@ -573,7 +575,7 @@ export function createDeviceHost(
       // small error instead; never post an over-cap message.
       const tooLarge =
         op === "file"
-          ? `this file does not fit in one message (about 3 MB); send it with read_file {send: true}, up to ${DEVICE_SEND_FILE_MAX_BYTES} bytes`
+          ? "this file does not fit in one message (about 3 MB); send it with read_file {send: true}"
           : "result exceeds the per-message limit";
       const small = encodeDeviceMessage(
         { v: DEVICE_PROTOCOL_VERSION, id: deviceMessageId(), seq: nextOutSeq(), op: "error", session: snapshot.sessionId, re: header.id },
@@ -1071,14 +1073,39 @@ export function createDeviceHost(
         const b = body as DeviceSettingsArgs | undefined;
         return { op: "settings", body: await handlers.settings(b && typeof b === "object" ? b : {}) };
       }
-      case "read_file":
-        return { op: "file", body: await handlers.readFile(body as { path: string; send?: boolean }) };
+      case "read_file": {
+        const args = body as { path: string; send?: boolean };
+        return { op: "file", body: args.send === true ? await runSend(header, args) : await handlers.readFile(args) };
+      }
       case "write_file":
         return { op: "ack", body: ackBody(await handlers.writeFile(body as { path: string; content_b64: string })) };
       case "task":
         return { op: "task_result", body: await runTask(header, taskArgs as ReturnType<typeof parseTaskArgs>, rule) };
       default:
         throw new DeviceProtocolError("unsupported", op);
+    }
+  }
+
+  /** `read_file {send: true}`: the upload may take hours. Progress goes out as non-final results, and every beat
+   *  while it runs says a command is running now, so the idle lease does not end the session under it. */
+  async function runSend(header: DeviceHeader, args: { path: string; send?: boolean }): Promise<FileResult> {
+    let lastAt = Number.NEGATIVE_INFINITY;
+    let posts: Promise<unknown> = Promise.resolve();
+    sending.set(header.id, header.seq);
+    try {
+      return await handlers.readFile(args, {
+        progress(sentBytes, totalBytes) {
+          if (ended || clock() - lastAt < progressMinIntervalMs) return;
+          lastAt = clock();
+          touchLease(header);
+          const percent = totalBytes > 0 ? Math.min(100, Math.floor((sentBytes / totalBytes) * 100)) : 0;
+          const line = `Sending: ${percent}% of ${totalBytes} bytes`;
+          posts = posts.then(() => reply(header, "progress", { step: percent, of: 100, line })).catch(() => undefined);
+        },
+      });
+    } finally {
+      sending.delete(header.id);
+      await posts; // every progress line goes out before the final result
     }
   }
 
@@ -1259,6 +1286,10 @@ export function createDeviceHost(
       try {
         // Beats keep running while paused: Salt ends a paused session that stops
         // beating after 15 s. After a command has run, every beat says so.
+        for (const seq of sending.values()) {
+          lastRanAt = new Date(clock()).toISOString(); // an upload in flight is a command running now
+          lastRanSeq = Math.max(seq, lastRanSeq ?? 0);
+        }
         const report: DeviceBeatReport = {
           ...(lastRanAt !== null ? { last_command_at: lastRanAt, last_seq: lastRanSeq ?? undefined } : {}),
           ...(runningTasks.size > 0 ? { task_running: true as const } : {}),

@@ -188,12 +188,15 @@ type Pending = {
   resolve: (r: DeviceResult) => void;
   reject: (e: Error) => void;
   timer: ReturnType<typeof setTimeout>;
-  /** A task only: gets each `progress` line, in the order the device sent them. */
+  /** A task or a file send: gets each `progress` line, in the order the device sent them. */
   onProgress?: (p: Progress) => void;
   lastProgressSeq?: number;
+  /** Start the timeout again (a file send, on each progress line). */
+  heard?: () => void;
 };
 
-/** How long `sendFile` waits: a 50 MB upload on a slow line. */
+/** How long `sendFile` waits without hearing from the computer. Each progress line starts it again, so a file of
+ *  any size can take as long as it takes; a computer too old to send progress has this long in all. */
 const SEND_FILE_TIMEOUT_MS = 10 * 60_000;
 
 /** What `task()` can ask of one request: its own timeout, a progress listener, an abort signal. */
@@ -203,6 +206,8 @@ type RequestOptions = {
   timeoutMs?: number;
   onProgress?: (p: Progress) => void;
   signal?: AbortSignal;
+  /** The timeout is a quiet time: a progress line starts it again. */
+  idleTimeout?: boolean;
 };
 
 type Listener = (...args: unknown[]) => void;
@@ -244,10 +249,11 @@ export interface DeviceClient {
    *  grant does not act without asking, this raises the person's ask and resolves after the answer. */
   setSettings(set: Record<string, unknown>): Promise<DeviceSettingsResult>;
   readFile(path: string): Promise<FileResult>;
-  /** Have the computer upload `path` as an encrypted attachment into the session's lane (up to
-   *  DEVICE_SEND_FILE_MAX_BYTES). The result's `sent` is what sharing it into a chat needs; absent means the
-   *  computer's app is too old to send files. */
-  sendFile(path: string): Promise<FileResult>;
+  /** Have the computer upload `path`, of any size, as an encrypted attachment into the session's lane. The
+   *  result's `sent` is what sharing it into a chat needs (above DEVICE_SEND_FILE_MAX_BYTES it was sent in
+   *  parts and `sent.v` is set); absent means the computer's app is too old to send files. `onProgress` gets
+   *  the upload's progress (`step` is the percent). */
+  sendFile(path: string, opts?: { onProgress?: (p: Progress) => void }): Promise<FileResult>;
   writeFile(path: string, contentB64: string): Promise<void>;
   /** Hand the computer ONE whole task (op `task`, grant `device.task`) and wait for its checked
    *  result. `goal` is what the person asked for, in plain words (1..2000 characters); `doneWhen`
@@ -613,11 +619,19 @@ export function createDeviceClient(
     const isTask = op === "task";
     let aborted = false;
     const result = new Promise<DeviceResult>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        pending.delete(id);
-        reject(new CommandTimeout(`${op} timed out`));
-      }, ropts.timeoutMs ?? commandTimeoutMs);
-      pending.set(id, { resolve, reject, timer, onProgress: ropts.onProgress });
+      const arm = () =>
+        setTimeout(() => {
+          pending.delete(id);
+          reject(new CommandTimeout(`${op} timed out`));
+        }, ropts.timeoutMs ?? commandTimeoutMs);
+      const entry: Pending = { resolve, reject, timer: arm(), onProgress: ropts.onProgress };
+      if (ropts.idleTimeout) {
+        entry.heard = () => {
+          clearTimeout(entry.timer);
+          entry.timer = arm();
+        };
+      }
+      pending.set(id, entry);
     });
     result.catch(() => undefined);
     const cancelBody = () =>
@@ -899,6 +913,7 @@ export function createDeviceClient(
     const p = pending.get(header.re);
     if (!p) return false;
     if (header.op === "progress") {
+      p.heard?.();
       // Non-final: the command stays pending. Delivered in the order the device sent them; a
       // line that arrives after a newer one is dropped, and only the allow-listed fields get through.
       const line = normalizeProgress(body);
@@ -932,7 +947,8 @@ export function createDeviceClient(
     settings: () => doSettings({}) as Promise<DeviceSettingsResult>,
     setSettings: (set: Record<string, unknown>) => doSettings({ set }) as Promise<DeviceSettingsResult>,
     readFile: (path: string) => doReadFile({ path }) as Promise<FileResult>,
-    sendFile: (path: string) => doReadFile({ path, send: true }, { timeoutMs: SEND_FILE_TIMEOUT_MS }) as Promise<FileResult>,
+    sendFile: (path: string, opts: { onProgress?: (p: Progress) => void } = {}) =>
+      doReadFile({ path, send: true }, { timeoutMs: SEND_FILE_TIMEOUT_MS, idleTimeout: true, onProgress: opts.onProgress }) as Promise<FileResult>,
     writeFile: (path: string, contentB64: string) => doWriteFile({ path, content_b64: contentB64 }).then(() => undefined),
     async task(goal, opts = {}) {
       // Refuses here what the device would refuse, before anything is sent.

@@ -54,6 +54,35 @@ test("host: a file too big for one message is refused with the way to send it", 
   assert.match(out[0].body.message, /send: true/);
 });
 
-test("the send cap is Salt's 50 MiB less the GCM tag", () => {
+test("a file sent in parts keeps its format and chunk size; a broken one is dropped", () => {
+  const streamed = { ...sent, size: 6e9, v: "salt-stream-v1", chunk_size: 4 * 1024 * 1024 };
+  assert.deepEqual(sdk.normalizeSentFile(streamed), streamed);
+  assert.equal(sdk.normalizeSentFile({ ...streamed, chunk_size: 0 }), null);
+  assert.equal(sdk.normalizeSentFile({ ...streamed, v: "salt-stream-v9" }), null);
+});
+
+test("host: an upload in flight reports progress and keeps the session's lease, before the result", async () => {
+  const beats = [];
+  const out = [];
+  const t = { async postResult(p) { out.push(sdk.decodeDeviceMessage(p)); }, async beat(_s, r) { beats.push(r); }, async reportCounts() {}, async stop() {} };
+  let finish;
+  const readFile = async (a, ctx) => {
+    ctx.progress(1e9, 4e9);
+    await new Promise((r) => (finish = r));
+    return { path: a.path, size: sent.size, content_b64: "", sent };
+  };
+  const h = sdk.createDeviceHost({ sessionId: "s", agentId: "a", readers: { chatId: "c", publicKeys: ["k"] }, caps: CAPS }, { readFile }, t, {}, { deviceLock: new sdk.DeviceLock(), beatIntervalMs: 10 });
+  h.start();
+  const running = h.handleCommand(cmd({ path: "/Users/x/film.mp4", send: true }));
+  await new Promise((r) => setTimeout(r, 60));
+  assert.ok(beats.some((b) => b && b.last_command_at && b.last_seq === 1), "a beat says a command is running");
+  finish();
+  await running;
+  assert.deepEqual(out.map((m) => m.header.op), ["progress", "file"]);
+  assert.equal(out[0].body.step, 25);
+  await h.stop("done");
+});
+
+test("the inline send limit is Salt's 50 MiB less the GCM tag", () => {
   assert.equal(sdk.DEVICE_SEND_FILE_MAX_BYTES, 50 * 1024 * 1024 - 16);
 });

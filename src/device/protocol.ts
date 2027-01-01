@@ -460,9 +460,11 @@ export const TASK_ID_MAX = 64;
 export const TASK_SCREEN_NOTE_MAX = 300;
 /** At most this many files come back with one task. */
 export const TASK_FILES_MAX = 10;
-/** The largest file the computer can send into Salt: Salt caps a stored attachment at 50 MiB and AES-GCM
- *  adds 16 bytes. A file sent this way travels as an encrypted attachment, not inside a lane message, so
- *  `MAX_DEVICE_PLAINTEXT_BYTES` does not apply to it. */
+/** The largest file the computer sends inside one message: Salt takes a 50 MiB attachment that way and AES-GCM
+ *  adds 16 bytes. A bigger one is not refused: the computer seals it in chunks from disk (`salt-stream-v1`),
+ *  uploads it in parts and names the upload in the message, so `SentFile.v` and `chunk_size` are set. Either way
+ *  it travels as an encrypted attachment, not inside a lane message, so `MAX_DEVICE_PLAINTEXT_BYTES` does not
+ *  apply to it. */
 export const DEVICE_SEND_FILE_MAX_BYTES = 50 * 1024 * 1024 - 16;
 
 /** Which screen a task works on. `none`: no screen at all (commands and files only). `own`: the agent's own
@@ -473,7 +475,8 @@ export const TASK_SCREENS: readonly TaskScreen[] = ["none", "own", "mine"];
 
 /** A file the computer uploaded into the session's lane as an encrypted attachment. The agent shares it into
  *  another chat with `attachment_from_message_id: message_id` and `{key, iv, filename, content_type, size}`
- *  sealed for that chat's members: the same stored bytes, no second upload. `key` and `iv` travel only inside
+ *  sealed for that chat's members: the same stored bytes, no second upload. A streamed file also has `v` and
+ *  `chunk_size`, which go into that envelope too (without them the reader cannot open it). `key` and `iv` travel only inside
  *  the end-to-end encrypted result and are never for a model or a log. */
 export interface SentFile {
   message_id: string;
@@ -482,6 +485,9 @@ export interface SentFile {
   size: number;
   key: string;
   iv: string;
+  /** Set for a file sent in parts: `iv` is then the 7-byte nonce prefix of the stream. */
+  v?: "salt-stream-v1";
+  chunk_size?: number;
 }
 
 /** A file a task meant to send and could not. */
@@ -568,7 +574,14 @@ export function normalizeSentFile(raw: unknown): SentFile | null {
   const size = wholeNumber(raw.size);
   const str = (v: unknown, max: number): v is string => typeof v === "string" && v.length > 0 && v.length <= max;
   if (!str(message_id, 64) || !str(filename, 255) || !str(content_type, 200) || !str(key, 100) || !str(iv, 100) || size === null || size < 0) return null;
-  return { message_id, filename, content_type, size, key, iv };
+  const out: SentFile = { message_id, filename, content_type, size, key, iv };
+  if (raw.v !== undefined) {
+    const chunk = wholeNumber(raw.chunk_size);
+    if (raw.v !== "salt-stream-v1" || chunk === null || chunk < 1 || chunk > 64 * 1024 * 1024) return null;
+    out.v = raw.v;
+    out.chunk_size = chunk;
+  }
+  return out;
 }
 
 // A cap counts characters as people do (Unicode code points), not UTF-16 units, so an emoji
