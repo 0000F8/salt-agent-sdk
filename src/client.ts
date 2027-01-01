@@ -4,6 +4,19 @@
 // each identity's own api-key per call (a process can act as more than one
 // Salt agent: the primary identity, plus any it spawns via createAgent).
 
+import {
+  REF_TAKEN,
+  WorkRefTakenError,
+  workItemPath,
+  workListQuery,
+  workReportBody,
+  type ListWorkOptions,
+  type ReportWorkParams,
+  type WorkItem,
+  type WorkItemKind,
+  type WorkItemPage,
+  type WorkPage,
+} from "./workList";
 import { TurnStoppedError, TurnQueueError, TURN_QUEUE_REASONS, type ChatQueue, type TypingOptions, type TypingResult } from "./turn.js";
 import { createHash, randomUUID } from "node:crypto";
 import { sameId, type SaltId } from "./ids.js";
@@ -3676,6 +3689,32 @@ export function createSaltClient(options: SaltClientOptions) {
      *  `not_allowed`. */
     async stopTurn(apiKey: string, chatId: SaltId, agentId: SaltId): Promise<{ agent_id: SaltId; stopped: true }> {
       return turnQueueRequest("POST", `/api/v1/chats/${chatId}/turns/${agentId}/stop`, apiKey, {});
+    },
+
+    /** `GET /api/v1/work`: everything agents are doing for you (plans, team goals, reported jobs), newest change first, 50 a
+     *  page. An agent sees the work it does and the work it waits on, as a person does. */
+    async listWork(apiKey: string, opts: ListWorkOptions = {}): Promise<WorkPage> {
+      const qs = workListQuery(opts);
+      return request("GET", `/api/v1/work${qs ? `?${qs}` : ""}`, apiKey);
+    },
+
+    /** `GET /api/v1/work/:kind/:ref`: one item with what sits under it and above it. Unknown and not yours are the same 404. */
+    async getWorkItem(apiKey: string, kind: WorkItemKind, ref: string): Promise<WorkItemPage> {
+      return request("GET", workItemPath(kind, ref), apiKey);
+    },
+
+    /** `PUT /api/v1/work/job/:ref`: say where one of your own jobs stands (ids and states only, idempotent; 201 first, 200
+     *  after). Send it when the job starts, waits and ends. Throws `WorkRefTakenError` when another agent owns the ref. A
+     *  Salt without the route answers 404 (`SaltApiError`). */
+    async reportWork(apiKey: string, ref: string, params: ReportWorkParams): Promise<{ item: WorkItem }> {
+      const body = workReportBody(ref, params);
+      const path = `/api/v1/work/job/${encodeURIComponent(ref)}`;
+      try {
+        return await request<{ item: WorkItem }>("PUT", path, apiKey, body);
+      } catch (err) {
+        if (err instanceof SaltApiError && err.code === REF_TAKEN) throw new WorkRefTakenError("PUT", `${host}${path}`, err.status, err.body, ref);
+        throw err;
+      }
     },
 
     /**

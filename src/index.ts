@@ -18,6 +18,7 @@ export * from "./register";
 export * from "./reconcile";
 export * from "./delegations";
 export * from "./work";
+export * from "./workList";
 export * from "./help";
 export * from "./screen";
 export * from "./callBundle";

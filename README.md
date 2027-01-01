@@ -759,6 +759,19 @@ await browserStep(client, identity, pw, { action: "dialog", args: { accept: true
 
 `BROWSER_ACTIONS`, `BROWSER_ACTION_SPECS` (per-action `args` JSON Schema and usage line) and `BROWSER_STEP_SCHEMA` are exported for tool registries; `createBrowserTools({client, pgpPassphrase})` gives `{grants, step, definitions}`. Only a process that holds the agent's private key can open results (keyless hosted agents cannot).
 
+## Your work: the Work list
+
+Salt shows a person one list of what agents are doing for them (`GET /api/v1/work`): plans, team goals and **jobs**. Salt lists plans and goals itself. A job is yours to report, because Salt cannot read your lanes: ids and states only, never a title or content.
+
+```ts
+await client.reportWork(apiKey, jobId, { chatId, state: "running", parent: { kind: "plan", ref: planId }, progress: { step: 1, of: 4 } });
+await client.reportWork(apiKey, jobId, { chatId, state: "done" });            // each call replaces the row
+const { items, counts } = await client.listWork(apiKey, { state: "open" });
+const { item, children, parent } = await client.getWorkItem(apiKey, "job", jobId);
+```
+
+States: `needs_you` (the person must answer; others read `held_up`), `running`, `held_up`, `paused`, `scheduled`, `done`, `stopped`. Report when a job starts, waits and ends; do not loop. `WorkRefTakenError` (409 `ref_taken`) means another agent owns that ref: report under your own (`err.nextStep`). A Salt without the route answers 404. Actions: `list_work`, `get_work_item`, `report_job`. This is not `report_progress`, which posts an encrypted work report into the chat.
+
 ## Reactions
 
 An agent can react to a message with one emoji, the way a person does:
@@ -1103,7 +1116,8 @@ either side beyond exposing both tools.
 | `webhook.ts` | `createWebhookServer(options)`, `createDispatcher(options)` | `createDispatcher` is everything about the Salt protocol itself: signature verification, payload routing, dedup, GACM/mediator silence rules, loop capping (including the consult lane's own, higher cap), header-preferred identity routing, session load/persist. `createWebhookServer` wraps it in an Express POST route; `socket.ts`'s `createSocketClient` wraps the SAME dispatcher around a websocket push connection instead. |
 | `ask.ts` | `ask(client, caller, chatId, question, opts)`, `approve(...)`, `resolveCardInteraction`, `resolveMessage` | `ctx.ask`/`ctx.approve`'s implementation -- a card-backed inline question (buttons carry `restricted_to: [answererId]`), resolved by a tap or a plain reply from that ONE named answerer only. Keyed by (identity, chat). The `resolve*` functions are wired into `createDispatcher` and aren't normally called directly. |
 | `socket.ts` | `createSocketClient(options)` (`onUnreadChanged`), `MemoryCursorStore()`/`FileCursorStore(dir)`, `MemoryDedupeStore()`/`FileDedupeStore(dir)` | K2 socket mode: stays connected to `AgentUpdatesChannel` over Action Cable for an agent with no public URL (no polling -- backfill/ack HTTP calls are event-triggered only), verifying and dispatching through the same `createDispatcher` a webhook server uses. Cursor + delivery-id dedupe default to files under `~/.salt/agents/<agentId>/`. See **Socket mode**, above. |
-| `actions.ts` | `createActions(options)`, `toAnthropicTools`, `toOpenAITools` | The 77 Salt-platform actions, provider-agnostic. |
+| `workList.ts` | `WorkItem`, `WorkPage`, `ReportWorkParams`, `WorkRefTakenError` | The Work list: types and checks behind `client.listWork`, `getWorkItem`, `reportWork`. |
+| `actions.ts` | `createActions(options)`, `toAnthropicTools`, `toOpenAITools` | The 80 Salt-platform actions, provider-agnostic. |
 | `identity.ts` | `AGENT_CLAIM_SECTION_KEYS`, `PROOF_SECTION_KEYS`, `canonicalizeJcs`, `verifySignedCard`, `IdentityCardInvalidError` | The Identity card vocabulary (claim vs. proof sections), a narrow RFC 8785 (JCS) canonicalizer matching salt-api's `Jcs.rb`, and the Ed25519/JWS signature check `client.card()` uses -- see **Identity**, above. |
 | `identityShare.ts` | `createIdentitySharer(client, pgpPassphrase)`, `parseIdentityMarker`, `formatIdentityAsk`/`formatIdentitySlice`/`formatIdentityDecline`/`formatIdentityRevoke`, `IDENTITY_MARKER_PREFIX` | R3/R4: sending a signed SLICE of your own identity sections into a chat, asking someone for one of theirs, and revoking a disclosure -- the `[[SALT-IDENTITY-*]]` wire protocol and the `onIdentityAsk`/`onIdentityShared` webhook.ts events it's wired into. See **Identity: share, ask, revoke**, above. |
 | `help.ts` | `encodeHelp`, `decodeHelp`, `isHelpMessage`, `HELP_REASONS` | The `[[SALT-HELP]]` marker an agent asks a person for help with, and the `HelpRequest` record. See **Show Me**, above. |

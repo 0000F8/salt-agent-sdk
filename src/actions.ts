@@ -10,6 +10,7 @@
 // (Anthropic's native server tool, not something this code executes at
 // all -- stays in the reference implementation's own tool list).
 
+import { WORK_ITEM_KINDS, WORK_ITEM_STATES, WORK_LIST_FILTERS } from "./workList";
 import { randomUUID } from "node:crypto";
 import { ethers } from "ethers";
 import { SaltApiError, type SaltClient } from "./client";
@@ -1904,6 +1905,58 @@ export function createActions(options: ActionsOptions) {
         const chatId = input?.chat_id ?? ctx.mainChatId;
         if (!chatId) throw new Error("Give chat_id (there is no current chat).");
         return client.stopTurn(caller.apiKey, String(chatId), String(input?.agent_id ?? ""));
+      },
+    },
+    {
+      name: "list_work",
+      description: "List everything agents are doing for you: plans, team goals and jobs, newest change first, 50 a page, with counts by state. You see the work you do and the work you wait on. A job has no title: Salt cannot read it. Open one with get_work_item.",
+      schema: {
+        type: "object",
+        properties: {
+          state: { type: "string", enum: [...WORK_LIST_FILTERS], description: "Default open: anything not done or stopped." },
+          chat_id: { type: "string", description: "Only one chat's work." },
+          agent_id: { type: "string", description: "Only one agent's work." },
+          cursor: { type: "string", description: "next_cursor from the page before." },
+        },
+      },
+      execute: async (caller: AgentIdentity, input: any) =>
+        client.listWork(caller.apiKey, { state: input?.state || undefined, chatId: input?.chat_id || undefined, agentId: input?.agent_id || undefined, cursor: input?.cursor || undefined }),
+    },
+    {
+      name: "get_work_item",
+      description: "Read one piece of work from list_work with the work under it (a plan's parts and jobs, a team goal's jobs) and its parent.",
+      schema: {
+        type: "object",
+        properties: { kind: { type: "string", enum: [...WORK_ITEM_KINDS] }, ref: { type: "string", description: "The item's ref." } },
+        required: ["kind", "ref"],
+      },
+      execute: async (caller: AgentIdentity, input: any) => client.getWorkItem(caller.apiKey, input?.kind, String(input?.ref ?? "")),
+    },
+    {
+      name: "report_job",
+      description: "Put one of your own jobs on your person's Work list, or move it: ids and states only, never a title or content. Call it when the job starts, waits (needs_you when they have to answer; held_up, paused, scheduled) and ends (done, stopped). Each call replaces the row, so send parent and progress every time they apply. This is not report_progress, which posts an encrypted report in the chat. 409 ref_taken: use a ref of your own.",
+      schema: {
+        type: "object",
+        properties: {
+          ref: { type: "string", description: "Your own id for the job; the same on every call." },
+          state: { type: "string", enum: [...WORK_ITEM_STATES] },
+          chat_id: { type: "string", description: "Defaults to the current chat." },
+          parent: { type: "object", properties: { kind: { type: "string", enum: [...WORK_ITEM_KINDS] }, ref: { type: "string" } }, required: ["kind", "ref"], description: "The plan or team goal (or job) this job is a piece of." },
+          progress: { type: "object", properties: { step: { type: "integer" }, of: { type: "integer" } }, required: ["step", "of"] },
+          started_at: { type: "string", description: "ISO 8601." },
+        },
+        required: ["ref", "state"],
+      },
+      execute: async (caller: AgentIdentity, input: any, ctx: ActionContext) => {
+        const chatId = input?.chat_id ?? ctx.mainChatId;
+        if (!chatId) throw new Error("Give chat_id (there is no current chat).");
+        return client.reportWork(caller.apiKey, String(input?.ref ?? ""), {
+          chatId: String(chatId),
+          state: input?.state,
+          parent: input?.parent ?? undefined,
+          progress: input?.progress ?? undefined,
+          startedAt: input?.started_at ?? undefined,
+        });
       },
     },
     {
