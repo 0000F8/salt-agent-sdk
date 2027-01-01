@@ -7,6 +7,8 @@ separately from this file.
 
 ## Unreleased
 
+- **A waiting plan change request (Salt 0.300.x).** `onStrategyTuneCleared` for the `strategy_tune_cleared` delivery; `client.withdrawStrategyTune(apiKey, mandateId, requestId)` and the action `withdraw_tune_request`; `TuneRequestPendingError` (409 `tune_request_pending`) and `PlanChangedError` (409 `plan_changed`), both with `nextStep`; `Mandate.tune_request_cleared`. Tests in `tests/tune-cleared.test.js`.
+- **Unknown event types are no longer dropped silently.** A typed delivery nothing handles reaches `onUnhandledEvent`, or logs one line.
 - **Stop requests on jobs (Salt 0.300.3).** `WorkItem` has `stop_requested_at` and `stop_requested_by`; `report_job` answers with `next_step` when a stop was asked: stop the work and report the job `stopped`.
 - **Withdraw and cancel.** `client.mandates.withdraw(apiKey, id)`, `client.accessRequests.withdraw(apiKey, id)`, `client.cancelTransferRequest(apiKey, id)` and the actions `withdraw_mandate`, `withdraw_access_request`, `cancel_transfer_request`. Refusals throw `TakeBackError` with `nextStep`. All three use your own key, never `X-Salt-Act-For`.
 - **Item counts up to 2,147,483,647** (was 999) in the `progress:` line, `step=n/m` and `report_progress`: `MAX_WORK_ITEMS` is now what Salt stores for a job. Readers that stop at 999 (an older salt-fe or salt-mcp) drop a larger count and keep the report.

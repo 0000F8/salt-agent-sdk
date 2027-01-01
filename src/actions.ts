@@ -1989,6 +1989,17 @@ export function createActions(options: ActionsOptions) {
       execute: async (caller: AgentIdentity, input: any) => client.mandates.withdraw(caller.apiKey, String(input?.mandate_id ?? "")),
     },
     {
+      name: "withdraw_tune_request",
+      description:
+        "Take back your waiting request to change a running plan, for example to make the change yourself or because it no longer applies. Nothing on the plan changes. request_id is the plan's tune_request.id.",
+      schema: {
+        type: "object",
+        properties: { mandate_id: { type: "string", description: "The plan's mandate id." }, request_id: { type: "string", description: "The plan's tune_request.id." } },
+        required: ["mandate_id", "request_id"],
+      },
+      execute: async (caller: AgentIdentity, input: any) => client.withdrawStrategyTune(caller.apiKey, String(input?.mandate_id ?? ""), String(input?.request_id ?? "")),
+    },
+    {
       name: "withdraw_access_request",
       description: "Take back your own unanswered ask for a connected service, for example when a plan card now asks for the same service. Nothing was granted, so nothing is stopped. To ask again use a new request_id.",
       schema: { type: "object", properties: { access_request_id: { type: "string" } }, required: ["access_request_id"] },

@@ -4,7 +4,8 @@
 // each identity's own api-key per call (a process can act as more than one
 // Salt agent: the primary identity, plus any it spawns via createAgent).
 
-import { takeBack, CANCEL_TRANSFER_NEXT, WITHDRAW_ACCESS_NEXT, WITHDRAW_MANDATE_NEXT } from "./takeBack";
+import { takeBack, CANCEL_TRANSFER_NEXT, WITHDRAW_ACCESS_NEXT, WITHDRAW_MANDATE_NEXT, WITHDRAW_TUNE_NEXT } from "./takeBack";
+import { PlanChangedError, TuneRequestPendingError } from "./planRefusals";
 import {
   workItemPath,
   workListQuery,
@@ -1083,6 +1084,8 @@ export interface Mandate {
   approved_by?: "self" | null;
   /** The pending request to change a running plan's settings, or null. See `requestStrategyTune`. */
   tune_request?: StrategyTuneRequest | null;
+  /** Only on the answer to the call that cleared a waiting `tune_request` without an answer to it. */
+  tune_request_cleared?: { reason: StrategyTuneClearedReason; fields: string[] };
   /** Strategy mandates: the keys the person keeps fixed (`lockPlan`); `tunePlan` on one is refused 422 `plan_locked`. Top level, not inside `strategy`. */
   locks?: PlanLock[];
   /** Strategy mandates: who runs the plan. `self` (you approved it yourself, so your own runtime runs it), `agent` (an agent other than Salt's own) or `salt` (Salt's assistant); null when not a strategy. */
@@ -1502,6 +1505,9 @@ export interface ReportedCount {
   reported_at: string;
   reported_by: { id: SaltId; username?: string; display_name?: string };
 }
+
+/** Why a waiting change request went without an answer: a field it names changed, the plan ended, or your key changed. */
+export type StrategyTuneClearedReason = "superseded" | "plan_ended" | "key_changed";
 
 /** A pending request to change a running plan's settings (`Mandate.tune_request`); nothing has changed until the grantor accepts. */
 export interface StrategyTuneRequest {
@@ -1968,6 +1974,8 @@ export function createSaltClient(options: SaltClientOptions) {
       if (refusalCode === PLAN_REQUIRED) throw new PlanRequiredError(method, url, res.status, parsed);
       if (typeof refusalCode === "string" && (GOAL_PLAN_ERROR_CODES as readonly string[]).includes(refusalCode)) throw new GoalPlanError(method, url, res.status, parsed);
       if (refusalCode === "turn_stopped") throw new TurnStoppedError(method, url, parsed);
+      if (refusalCode === "tune_request_pending") throw new TuneRequestPendingError(method, url, res.status, parsed);
+      if (refusalCode === "plan_changed") throw new PlanChangedError(method, url, res.status, parsed);
       const apiError = new SaltApiError(method, url, res.status, parsed);
       const retryAfter = Number(res.headers?.get?.("Retry-After"));
       if (res.status === 429 && Number.isFinite(retryAfter)) apiError.retryAfterSeconds = retryAfter;
@@ -3836,7 +3844,9 @@ export function createSaltClient(options: SaltClientOptions) {
      * Ask the person for what only they can give on a RUNNING plan you run: another `goal`, or a change to a key or end date they locked
      * (their yes applies that one change and the lock stays); also for anything you would rather have a yes on first. Everything else you
      * change yourself with `tunePlan`. NOTHING changes until they accept: say you asked and keep the old value. `reason` (at most 300
-     * characters) is shown with the ask. A newer request replaces the pending one. 422 codes: `strategy_not_editable` (not running, or a
+     * characters) is shown with the ask. A newer request replaces the pending one; `withdrawStrategyTune` takes it back. While it
+     * waits, `tunePlan` on a field it names throws `TuneRequestPendingError`; if the plan moved as you asked, this throws
+     * `PlanChangedError`. It can be cleared without an answer (`onStrategyTuneCleared`). 422 codes: `strategy_not_editable` (not running, or a
      * fixed key), `invalid_strategy`, `invalid_term`, `no_change`, `invalid_reason`, `self_approved`.
      */
     async requestStrategyTune(apiKey: string, mandateId: SaltId, tuning: StrategyTuning & PlanTerm, opts: { reason: string }): Promise<Mandate> {
@@ -3844,6 +3854,16 @@ export function createSaltClient(options: SaltClientOptions) {
       if (tuning.days !== undefined) body.days = tuning.days;
       if (tuning.expiresAt !== undefined) body.expires_at = tuning.expiresAt;
       return request("POST", `/api/v1/mandates/${mandateId}/tune_requests`, apiKey, body);
+    },
+
+    /**
+     * `POST /api/v1/mandates/:id/tune_requests/:rid/withdraw`: take back your waiting change request (`mandate.tune_request.id`).
+     * Nothing on the plan changes; the answer is the mandate with no `tune_request`. Sent with your own key, never
+     * `X-Salt-Act-For`. Throws `TakeBackError` (404 `request_not_open`: already answered, replaced or cleared).
+     */
+    async withdrawStrategyTune(apiKey: string, mandateId: SaltId, requestId: string): Promise<Mandate> {
+      const path = `/api/v1/mandates/${encodeURIComponent(String(mandateId))}/tune_requests/${encodeURIComponent(requestId)}/withdraw`;
+      return takeBack(() => asSelf<Mandate>("POST", path, apiKey), "POST", `${host}${path}`, WITHDRAW_TUNE_NEXT);
     },
 
     /**

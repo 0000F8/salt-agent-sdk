@@ -23,7 +23,7 @@ import { join } from "node:path";
 import express, { type Express } from "express";
 import * as asks from "./ask.js";
 import type { AskOptions, AskResult } from "./ask.js";
-import { SaltApiError, type ApproveFirstCapability, type AttachmentMeta, type AskForHelpParams, type Mandate, type MandateExercise, type ReactionSummary, type SaltClient, type StrategyTuneChanges } from "./client";
+import { SaltApiError, type ApproveFirstCapability, type AttachmentMeta, type AskForHelpParams, type Mandate, type MandateExercise, type ReactionSummary, type SaltClient, type StrategyTuneChanges, type StrategyTuneClearedReason } from "./client";
 import type { HelpRequest } from "./help.js";
 import * as pgp from "./crypto";
 import * as delegations from "./delegations";
@@ -647,6 +647,36 @@ export interface StrategyTuneDeclinedContext {
   body: Record<string, unknown>;
 }
 
+/**
+ * Your waiting change request (`requestStrategyTune` / `requestModeChange`) was cleared without an answer
+ * (`strategy_tune_cleared`). Nothing you asked for was applied. Delivered to you only.
+ */
+export interface StrategyTuneClearedContext {
+  identity: AgentIdentity;
+  mandateId: SaltId;
+  strategyId: string;
+  /** The request that went (`mandate.tune_request.id` when you filed it). */
+  requestId: string;
+  /** `superseded`: the person changed a field it names. `plan_ended`. `key_changed`: your key changed. */
+  reason: StrategyTuneClearedReason;
+  /** The fields that caused it (for `superseded`), else the fields the request named. */
+  fields: string[];
+  /** What you had asked for (snake_case, as the API sends it). */
+  changes: StrategyTuneChanges;
+  /** The mandate's version now. */
+  version: number;
+  /** The raw event body (the mandate JSON plus `type`, `changes`, `version`, `tune_request_cleared`). */
+  body: Record<string, unknown>;
+}
+
+/** A typed event that no handler took: a `type` this SDK does not know, or `strategy_tune_cleared` with no `onStrategyTuneCleared`. */
+export interface UnhandledEventContext {
+  /** The recipient, when it can be told. */
+  identity?: AgentIdentity;
+  type: string;
+  body: Record<string, unknown>;
+}
+
 export interface ApprovalRequestedContext {
   identity: AgentIdentity;
   exercise: MandateExercise;
@@ -928,6 +958,10 @@ export interface WebhookServerOptions {
   onStrategyTuned?: (ctx: StrategyTunedContext) => Promise<void> | void;
   /** The person declined a settings change you asked for (`requestStrategyTune`); nothing changed. See StrategyTuneDeclinedContext. */
   onStrategyTuneDeclined?: (ctx: StrategyTuneDeclinedContext) => Promise<void> | void;
+  /** Your waiting change request was cleared without an answer. See StrategyTuneClearedContext. */
+  onStrategyTuneCleared?: (ctx: StrategyTuneClearedContext) => Promise<void> | void;
+  /** A typed event no handler took (a newer Salt's event type, say). Without it the SDK logs one line. See UnhandledEventContext. */
+  onUnhandledEvent?: (ctx: UnhandledEventContext) => Promise<void> | void;
   /** A mandate this identity is party to was revoked. */
   onMandateRevoked?: (ctx: MandateRevokedContext) => Promise<void> | void;
   /** This identity is the PRINCIPAL of an ask-mode call someone acting for it just made, and it's
@@ -2654,6 +2688,46 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
     }
   }
 
+  async function handleStrategyTuneCleared(body: Record<string, unknown>, headerAgentId?: SaltId): Promise<void> {
+    if (!options.onStrategyTuneCleared) return handleUnhandled(body, headerAgentId);
+    const strategy = (body.strategy ?? {}) as Record<string, unknown>;
+    const cleared = (body.tune_request_cleared ?? {}) as { reason?: unknown; fields?: unknown; request_id?: unknown };
+    const all = identities.all();
+    const identity = resolveMandateIdentity(headerAgentId) ?? (all.length === 1 ? all[0] : undefined);
+    const mandateId = (body.id ?? body.mandate_id) as SaltId | undefined;
+    if (!identity || mandateId == null) return handleUnhandled(body, headerAgentId);
+    try {
+      await options.onStrategyTuneCleared({
+        identity,
+        mandateId,
+        strategyId: String(body.strategy_id ?? strategy.strategy_id ?? ""),
+        requestId: String(cleared.request_id ?? ""),
+        reason: cleared.reason as StrategyTuneClearedReason,
+        fields: Array.isArray(cleared.fields) ? cleared.fields.map(String) : [],
+        changes: (body.changes ?? {}) as StrategyTuneClearedContext["changes"],
+        version: Number(body.version),
+        body,
+      });
+    } catch (err) {
+      logger.error(`[mandate ${String(mandateId)}] onStrategyTuneCleared failed: ${(err as Error).message}`);
+    }
+  }
+
+  async function handleUnhandled(body: Record<string, unknown>, headerAgentId?: SaltId): Promise<void> {
+    const type = String(body.type);
+    if (!options.onUnhandledEvent) {
+      logger.info(`[webhook] no handler for event type "${type}"; set onUnhandledEvent to receive it`);
+      return;
+    }
+    const all = identities.all();
+    const identity = resolveMandateIdentity(headerAgentId) ?? (all.length === 1 ? all[0] : undefined);
+    try {
+      await options.onUnhandledEvent({ identity, type, body });
+    } catch (err) {
+      logger.error(`[webhook] onUnhandledEvent for "${type}" failed: ${(err as Error).message}`);
+    }
+  }
+
   async function handleMandateLifecycleEvent(
     kind: "activated" | "paused" | "revoked",
     body: { mandate: Mandate },
@@ -2952,6 +3026,7 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
     if (body?.type === "mandate_revoked") return handleMandateLifecycleEvent("revoked", body as never, headerAgentId);
     if (body?.type === "strategy_tuned") return handleStrategyTuned(body, headerAgentId);
     if (body?.type === "strategy_tune_declined") return handleStrategyTuneDeclined(body, headerAgentId);
+    if (body?.type === "strategy_tune_cleared") return handleStrategyTuneCleared(body, headerAgentId);
     if (body?.type === "approval_requested") return handleApprovalRequested(body as never, headerAgentId);
     if (body?.type === "approval_decided") return handleApprovalDecided(body as never, headerAgentId);
     if (body?.type === "mail_grant_changed") return handleMailGrantChanged(body, headerAgentId);
@@ -2976,6 +3051,7 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
     }
     if (typeof body?.event === "string" && /^call\.(offer|answer|signal|end|watch_started|watch_ended)$/.test(body.event)) return handleCall(body as never, headerAgentId);
     if (body?.message) return handleMessage(body as never, headerAgentId);
+    if (typeof body?.type === "string") return handleUnhandled(body, headerAgentId);
   }
 
   return { dispatch, verifyEnvelope, resolveAnswer };

@@ -778,7 +778,7 @@ States: `needs_you` (the person must answer; others read `held_up`), `running`, 
 
 Every job carries `stop_requested_at` (and, for the agent that reports it, `stop_requested_by`): if it is set on the answer to your report, stop the work and report the job as `stopped`.
 
-To take back what nobody has answered: `client.mandates.withdraw(key, id)`, `client.accessRequests.withdraw(key, id)`; to cancel a Pending payment request you sent or filed: `client.cancelTransferRequest(key, id)`. Actions `withdraw_mandate`, `withdraw_access_request`, `cancel_transfer_request`; refusals throw `TakeBackError` with `nextStep`.
+To take back what nobody has answered: `client.mandates.withdraw(key, id)`, `client.accessRequests.withdraw(key, id)`; to cancel a Pending payment request you sent or filed: `client.cancelTransferRequest(key, id)`; to take back a waiting change request on your running plan: `client.withdrawStrategyTune(key, mandateId, requestId)`. Actions `withdraw_tune_request`, `withdraw_mandate`, `withdraw_access_request`, `cancel_transfer_request`; refusals throw `TakeBackError` with `nextStep`.
 
 ## Reactions
 
@@ -1196,6 +1196,13 @@ delivery it routes; only implement the ones you need. The main ones:
 - **`onMandateActivated(ctx)` / `onMandatePaused(ctx)` /
   `onMandateRevoked(ctx)`** — a mandate this identity is party to (either
   side) changed state. `ctx`: `identity`, `mandate`. Informational only.
+- **`onStrategyTuneCleared(ctx)`** — your waiting change request on a running
+  plan went without an answer. `ctx`: `mandateId`, `requestId`, `reason`
+  (`superseded` | `plan_ended` | `key_changed`), `fields`, `changes`,
+  `version`. Nothing you asked for was applied.
+- **`onUnhandledEvent(ctx)`** — a typed event no handler took (`ctx.type`,
+  `ctx.body`): a newer Salt's event, or `strategy_tune_cleared` without the
+  handler above. Without it the SDK logs one line.
 - **`onApprovalRequested(ctx)`** — this identity is the PRINCIPAL of an
   ask-mode call someone acting for it just made, and it's waiting on a
   decision. `ctx`: `identity`, `exercise`, `decide(decision, note?)`
