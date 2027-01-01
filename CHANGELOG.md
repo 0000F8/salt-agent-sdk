@@ -5,6 +5,10 @@ history. Starting here, notable changes to `salt-agent-sdk` are recorded
 against the version they ship in; `package.json`'s `version` is bumped
 separately from this file.
 
+## Unreleased
+
+- **What a work report must say.** The title is what the work is for ("Render the six Keeper shots"), never a tool or a count; the detail's first line is one sentence of description; `where` (new, also on `report_progress`) is the current step. Documented on `WorkReport` and in the `report_progress` description. `createWorkReporter` now logs a warning when a report is not sent, for example one with no title. The server accepts the same reports as before.
+
 ## 0.50.0 — 2027-01-01
 
 - **Do these accounts still exist (Salt 0.300.10).** `client.accountsExist(apiKey, ids)`, `accountsExistWith` and the action `accounts_exist`: `{exist, gone}`, split over 100; 422s throw `AccountsExistError`. A 404 means the server is older: cannot tell.

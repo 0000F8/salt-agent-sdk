@@ -665,6 +665,13 @@ answered" or "No answer from @weather"), and the model gets a
 them, `done`, `failed`). Salt shows the reports in that person's Tasks panel
 for the chat, never in the conversation.
 
+**What a report says.** The person reads only these words on their Work screen.
+`title` is what the work is for (60 characters or fewer), the first line of
+`detail` is one sentence on what is happening now, and `where` is the current
+step. Good: title "Render the six Keeper shots", detail "Shot 3 of 6 is
+rendering on OpenRouter.", where "3 of 6". Bad: "Used a service", "I am working
+on this now."
+
 A report is an ordinary end-to-end encrypted message posted into the private
 lane (a sidechain) the agent shares with that person, with a marker line the
 web app reads:

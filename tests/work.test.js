@@ -299,3 +299,8 @@ test("item counts go as high as Salt stores, both ways", () => {
   assert.throws(() => sdk.formatWorkReport({ id: "w1", status: "running", title: "Rows", step: 0, of: 2147483648 }), /2147483647/);
   assert.equal(sdk.parseWorkReport("[[SALT-WORK id=w1 status=running step=1/2147483648]]\nRows").of, undefined);
 });
+
+test("the current step is the where: line, under the title", () => {
+  const text = sdk.formatWorkReport({ id: "w_1", status: "running", title: "Render the six Keeper shots", detail: "Shot 3 of 6 is rendering.", where: "3 of 6" });
+  assert.deepStrictEqual(text.split("\n").slice(1), ["Render the six Keeper shots", "where: 3 of 6", "Shot 3 of 6 is rendering."]);
+});

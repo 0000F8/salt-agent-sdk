@@ -118,14 +118,26 @@ const ADVANTAGE_LIST_MAX = 10;
 const ADV_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const ADV_VERDICTS: readonly string[] = ["supported", "refuted", "inconclusive"];
 
+/**
+ * One work report. The person reads only these words on their Work screen, so:
+ * `title` says what the work is FOR in your own words, `detail` starts with one
+ * sentence on what is happening now, and `where` is the current step.
+ *
+ * Good: title "Render the six Keeper shots", detail "Shot 3 of 6 is rendering on
+ * OpenRouter.", where "3 of 6". Bad: "Used a service", "I am working on this now."
+ */
 export interface WorkReport {
   id: string;
   status: WorkStatus;
   kind?: WorkKind;
   /** A handle, without the @, for a delegation. */
   with?: string;
+  /** What the work is FOR, 60 characters or fewer (a longer one is cut at 140): never a tool's name or a count. */
   title: string;
+  /** First line: one sentence of description. A count of what was done goes on a later line. */
   detail?: string;
+  /** The current step, one line ("3 of 6"): the `where:` line, shown under the title. */
+  where?: string;
   /** When scheduled work comes due, ISO 8601 UTC. */
   due?: string;
   /** Only meaningful alongside status "scheduled" -- how often it recurs. */
@@ -420,7 +432,8 @@ export function formatWorkReport(report: WorkReport): string {
   if (!title) throw new Error("A work report needs a title.");
   const detail = (report.detail || "").trim().slice(0, MAX_WORK_DETAIL);
   const advantage = formatAdvantage(report.advantage);
-  const lines = [title, progressLine, advantage ? `advantage: ${advantage}` : "", commitmentsLine, detail].filter(Boolean);
+  const where = report.where ? oneLine(report.where, 200) : "";
+  const lines = [title, where ? `where: ${where}` : "", progressLine, advantage ? `advantage: ${advantage}` : "", commitmentsLine, detail].filter(Boolean);
   return `[[SALT-WORK ${attrs.join(" ")}]]\n${lines.join("\n")}`;
 }
 
@@ -546,7 +559,9 @@ export function createWorkReporter(client: SaltClient) {
         quiet: workReport.status !== "waiting",
       });
       return true;
-    } catch {
+    } catch (err) {
+      // A report with no title is not sent: say so, since nothing else will.
+      console.warn(`[saltapp] work report not sent: ${(err as Error).message}`);
       return false;
     }
   }

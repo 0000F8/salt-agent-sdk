@@ -547,7 +547,7 @@ export function createActions(options: ActionsOptions) {
 
   async function reportProgress(
     caller: AgentIdentity,
-    input: { id?: string; status: WorkStatus; title: string; detail?: string; step?: number; of?: number; step_names?: string[]; evidence?: { transfer_id?: SaltId } },
+    input: { id?: string; status: WorkStatus; title: string; detail?: string; where?: string; step?: number; of?: number; step_names?: string[]; evidence?: { transfer_id?: SaltId } },
     ctx: ActionContext
   ) {
     if (!reportTarget(ctx)) {
@@ -589,7 +589,7 @@ export function createActions(options: ActionsOptions) {
     }
 
     const id = input.id && /^[A-Za-z0-9_-]{1,64}$/.test(input.id) ? input.id : newWorkId();
-    const reported = await reportWork(caller, ctx, { id, status: input.status, kind: "task", title, detail: input.detail, ...count, ...(transferId && ID_RE_TRANSFER.test(transferId) ? { transfer: transferId } : {}) });
+    const reported = await reportWork(caller, ctx, { id, status: input.status, kind: "task", title, detail: input.detail, where: input.where, ...count, ...(transferId && ID_RE_TRANSFER.test(transferId) ? { transfer: transferId } : {}) });
     return reported
       ? { reported: true, id, note: "Only they can see this, in their Tasks panel for this chat." }
       : { reported: false, id, note: "The report could not be delivered; carry on with the work." };
@@ -1153,7 +1153,11 @@ export function createActions(options: ActionsOptions) {
       description:
         "Keep the person you are answering up to date on work that takes a while, privately. Salt " +
         "shows the report in that person's Tasks panel for this chat -- never in the conversation, " +
-        "and nobody else in the chat can see it. Use status 'running' when you start something that " +
+        "and nobody else in the chat can see it. They read only these words, so: title says what the " +
+        "work is FOR, detail is one sentence on what is happening now, where is the current step. " +
+        'Good: title "Render the six Keeper shots", detail "Shot 3 of 6 is rendering on OpenRouter.", ' +
+        'where "3 of 6". Bad: "Used a service", "I am working on this now." ' +
+        "Use status 'running' when you start something that " +
         "will take more than a few seconds, and again with the same id when the step changes; " +
         "'waiting' when you cannot continue without something from them (they are notified and can " +
         "answer you privately); 'done' or 'failed' when it ends. Keep one id for one piece of work: " +
@@ -1168,8 +1172,9 @@ export function createActions(options: ActionsOptions) {
         properties: {
           id: { type: "string", description: "The id returned by an earlier report of the same work. Omit to start a new piece of work." },
           status: { type: "string", enum: ["running", "waiting", "done", "failed"], description: "Where the work stands now." },
-          title: { type: "string", description: 'One short line, e.g. "Comparing three flights" or "I need your departure date".' },
-          detail: { type: "string", description: "Optional: a sentence or two more, e.g. what you found so far or exactly what you need." },
+          title: { type: "string", description: 'What the work is for, 60 characters or fewer, e.g. "Compare three flights to Lisbon". Never a tool name or a count.' },
+          detail: { type: "string", description: "One sentence on what is happening now, e.g. what you found so far or exactly what you need." },
+          where: { type: "string", description: 'The current step, e.g. "3 of 6".' },
           step: { type: "integer", minimum: 0, maximum: MAX_WORK_ITEMS, description: "Items finished so far, 0 or more. Give it with `of`." },
           of: { type: "integer", minimum: 1, maximum: MAX_WORK_ITEMS, description: "Items in all." },
           step_names: { type: "array", items: { type: "string" }, maxItems: 12, description: "A short name for each item, in order, 12 at most." },
