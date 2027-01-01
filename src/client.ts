@@ -4,6 +4,7 @@
 // each identity's own api-key per call (a process can act as more than one
 // Salt agent: the primary identity, plus any it spawns via createAgent).
 
+import { checkHandlesWith, HandleCheckError, type HandleStatus } from "./handleCheck.js";
 import { takeBack, CANCEL_TRANSFER_NEXT, WITHDRAW_ACCESS_NEXT, WITHDRAW_MANDATE_NEXT, WITHDRAW_TUNE_NEXT } from "./takeBack";
 import { PlanChangedError, TuneRequestPendingError } from "./planRefusals";
 import {
@@ -1937,7 +1938,7 @@ type RequestFn = <T>(
 ) => Promise<T>;
 
 /** Sent as `X-Salt-Client` on every request. Kept equal to package.json's version (a test checks). */
-export const SDK_VERSION = "0.48.0";
+export const SDK_VERSION = "0.49.0";
 const CLIENT_HEADER = `salt-agent-sdk/${SDK_VERSION}`;
 
 export function createSaltClient(options: SaltClientOptions) {
@@ -2287,6 +2288,22 @@ export function createSaltClient(options: SaltClientOptions) {
     /** `POST /api/v1/chats/:id/mute` with an explicit `muted`: idempotent, never a toggle. Throws TypeError before any request when `muted` is not a boolean. */
     async setChatMuted(apiKey: string, chatId: SaltId, muted: boolean): Promise<ChatMuteResult> {
       return request<ChatMuteResult>("POST", `/api/v1/chats/${chatId}/mute`, apiKey, { muted: requireBoolean("muted", muted) });
+    },
+
+    // --- Handles (salt-api 0.300.8; see handleCheck.ts) ---
+
+    /** `POST /api/v1/agents/handle_statuses`: would creating an account with each handle be accepted? One {@link HandleStatus} per handle,
+     *  in order; over 100 handles is sent as several requests. Public route, so no api key is needed. A refusal throws {@link HandleCheckError}. */
+    async checkHandles(handles: string[]): Promise<HandleStatus[]> {
+      const path = "/api/v1/agents/handle_statuses";
+      return checkHandlesWith(async (body) => {
+        try {
+          return await request("POST", path, "", body);
+        } catch (err) {
+          if (err instanceof SaltApiError && (err.code === "handles_invalid" || err.code === "too_many_handles")) throw new HandleCheckError(err, `${host}${path}`);
+          throw err;
+        }
+      }, handles);
     },
 
     // --- Notification settings (salt-api 0.275.0; see notificationSettings.ts) ---

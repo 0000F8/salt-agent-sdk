@@ -216,3 +216,31 @@ test("the same webhook is still rejected when the store cannot be healed", async
   assert.equal(res.status, 401);
   assert.equal(store.get(OLD_ID).saltAppId, OLD_ID, "and the identity was not touched");
 });
+
+test("a refused key is one line naming the agent and the next step, once, and the others are still checked", async () => {
+  const file = tempStore();
+  const store = sdk.createIdentityStore(file);
+  store.register(identity(CURRENT_ID, { username: "claude_agent" }));
+  store.register(identity(OLD_ID));
+  const api = fakeApi({ [`key-${OLD_ID}`]: NEW_ID });
+  const lines = [];
+  const logger = { info() {}, error: (m) => lines.push(m) };
+
+  const first = await sdk.reconcileIdentityIds(store, api, logger);
+  await sdk.reconcileIdentityIds(store, api, logger);
+
+  assert.equal(first.reassigned.length, 1);
+  assert.equal(lines.length, 1);
+  assert.match(lines[0], /claude_agent \(00000000-0000-0000-0000-000000000002\): 401\. Next step: /);
+  assert.ok(store.get(CURRENT_ID), "the store is never changed by a refusal");
+});
+
+test("remove forgets an identity, and it stays forgotten after a restart", () => {
+  const file = tempStore();
+  const store = sdk.createIdentityStore(file);
+  store.register(identity(CURRENT_ID));
+  store.register(identity(NEW_ID));
+  assert.equal(store.remove(CURRENT_ID.toUpperCase()), true);
+  assert.equal(store.remove(CURRENT_ID), false);
+  assert.deepEqual(sdk.createIdentityStore(file).all().map((i) => i.saltAppId), [NEW_ID]);
+});

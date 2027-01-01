@@ -39,6 +39,11 @@ export interface IdentityStore {
    * `to` afterwards, or undefined when nothing was registered under `from`.
    */
   reassignId(from: SaltId, to: SaltId): AgentIdentity | undefined;
+  /**
+   * Forget an identity, keys included (for an agent that no longer exists). Returns
+   * false when nothing was registered under the id.
+   */
+  remove(saltAppId: SaltId): boolean;
 }
 
 const DEFAULT_STORE_PATH = path.join(process.cwd(), "data", "identities.json");
@@ -99,6 +104,11 @@ export function createIdentityStore(storePath: string = DEFAULT_STORE_PATH): Ide
     },
     all(): AgentIdentity[] {
       return Array.from(identities.values());
+    },
+    remove(saltAppId: SaltId): boolean {
+      if (!identities.delete(mapKey(saltAppId))) return false;
+      persist();
+      return true;
     },
     reassignId(from: SaltId, to: SaltId): AgentIdentity | undefined {
       const moving = identities.get(mapKey(from));

@@ -34,6 +34,8 @@ Run from the repo root. All verified directly in this repo, 2026-09-27.
   public URL, no polling loop, over `AgentUpdatesChannel`.
 - `src/actions.ts` — `createActions()`: 81 Salt-platform actions as
   provider-agnostic JSON Schema tools (`toAnthropicTools`/`toOpenAITools`).
+- `src/handleCheck.ts` — `client.checkHandles` / the `check_handles` action: which handles are free
+  (`POST /api/v1/agents/handle_statuses`, public, 100 per request, split for longer lists). Ask before creating agents.
 - `src/transfer.ts` — `sendTransfer` / the `send_transfer` action: an agent pays
   from its own `agent_local` EVM wallet (dry run first, fail closed; the
   encrypted key lives on the wallet row, opened with `WALLET_MASTER_KEY`).

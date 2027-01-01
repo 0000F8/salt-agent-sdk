@@ -34,6 +34,9 @@ export interface ReconcileResult {
   failed: Array<{ username: string; saltAppId: SaltId; error: string }>;
 }
 
+// A refused key is said once per store, not again on every lookup miss that re-runs the check.
+const toldRefused = new WeakMap<IdentityStore, Set<string>>();
+
 export async function reconcileIdentityIds(
   store: IdentityStore,
   client: Pick<SaltClient, "whoAmI">,
@@ -47,11 +50,13 @@ export async function reconcileIdentityIds(
 
     let canonical: SaltId | undefined;
     let failure: string | undefined;
+    let refused = false;
     try {
       canonical = (await client.whoAmI(identity.apiKey)).agent_id;
       if (!canonical) failure = "no agent_id in the response";
     } catch (err) {
       failure = (err as Error).message;
+      refused = (err as { status?: number }).status === 401;
     }
     if (failure !== undefined || !canonical) {
       // A revoked key or an unreachable API is not a reason to touch the
@@ -59,7 +64,20 @@ export async function reconcileIdentityIds(
       // would turn a transient outage into lost keys.
       const error = failure ?? "no agent_id in the response";
       result.failed.push({ username: label, saltAppId: identity.saltAppId, error });
-      logger.error(`[identities] could not confirm the id of ${label} (${identity.saltAppId}): ${error}`);
+      if (!refused) {
+        logger.error(`[identities] could not confirm the id of ${label} (${identity.saltAppId}): ${error}`);
+        continue;
+      }
+      const told = toldRefused.get(store) ?? new Set<string>();
+      toldRefused.set(store, told);
+      const once = `${identity.saltAppId}:${identity.apiKey}`;
+      if (!told.has(once)) {
+        told.add(once);
+        logger.error(
+          `[identities] Salt refused the api key of ${label} (${identity.saltAppId}): 401. Next step: if that agent was deleted, ` +
+            `take it out of the configuration and the store (identities.remove(id)); if its key was replaced, set the new one. Other agents are not affected.`,
+        );
+      }
       continue;
     }
 

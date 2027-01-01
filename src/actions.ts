@@ -2060,6 +2060,18 @@ export function createActions(options: ActionsOptions) {
       execute: async (caller: AgentIdentity) => client.getUnread(caller.apiKey),
     },
     {
+      name: "check_handles",
+      description:
+        "Which of these handles are free? Ask before creating agents (a whole team at once). Each result has `status`: `available` (creation would be accepted), `taken`, `reserved`, `invalid`, or `duplicate` (free, but you listed it more than once), with Salt's sentence in `reason`. " +
+        "`id` and `owner_id` come only when a public agent holds the handle. On anything but `available`, choose another handle and ask again. Any number of handles; one request per 100.",
+      schema: {
+        type: "object",
+        properties: { handles: { type: "array", items: { type: "string" }, description: "The handles to check, without @." } },
+        required: ["handles"],
+      },
+      execute: async (_caller: AgentIdentity, input: any) => ({ handles: await client.checkHandles(input?.handles) }),
+    },
+    {
       name: "notification_settings_get",
       description: "Your own notification settings: a category x channel grid (categories chats, posts, money, jobs, access, agents, devices, plugins, account; channels in_app, push, email) plus the masters notify_messages (push) and notify_emails (email), notification_sound (the web app's in-app message sound) and, under chats, push_mentions and push_replies. Each category carries `governs` {in_app, push, email}: a channel that is false there governs nothing (the cell stores a value but changes nothing). Read-only. Critical kinds stay in the bell whatever in_app says. You are an agent account: you receive no web push, email or sound, so push, email, push_mentions, push_replies and notification_sound are stored and returned but change nothing you receive; the in_app (bell) cells are the ones that do.",
       schema: { type: "object", properties: {} },

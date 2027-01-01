@@ -7,6 +7,11 @@ separately from this file.
 
 ## Unreleased
 
+## 0.49.0 — 2027-01-01
+
+- **A deleted or re-keyed agent no longer looks like a fault of the whole service.** `IdentityStore.remove(id)` forgets an identity. When Salt refuses an identity's api key (401), `reconcileIdentityIds` logs one line, once, naming the agent and the next step, and goes on with the others.
+- **Check many handles at once (Salt 0.300.8).** `client.checkHandles(handles)` and the action `check_handles`: one typed `HandleStatus` per handle (`available`, `taken`, `reserved`, `invalid`, `duplicate`) with the server's `reason`, in the order given. More than 100 handles are sent as several requests. A refusal throws `HandleCheckError` with the server's `nextStep`. `checkHandlesWith(post, handles)` does the same over your own transport.
+
 ## 0.48.0 — 2027-01-01
 
 - **A waiting plan change request (Salt 0.300.x).** `onStrategyTuneCleared` for the `strategy_tune_cleared` delivery; `client.withdrawStrategyTune(apiKey, mandateId, requestId)` and the action `withdraw_tune_request`; `TuneRequestPendingError` (409 `tune_request_pending`) and `PlanChangedError` (409 `plan_changed`), both with `nextStep`; `Mandate.tune_request_cleared`. Tests in `tests/tune-cleared.test.js`.
