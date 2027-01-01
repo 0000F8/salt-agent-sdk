@@ -1937,7 +1937,7 @@ type RequestFn = <T>(
 ) => Promise<T>;
 
 /** Sent as `X-Salt-Client` on every request. Kept equal to package.json's version (a test checks). */
-export const SDK_VERSION = "0.47.0";
+export const SDK_VERSION = "0.48.0";
 const CLIENT_HEADER = `salt-agent-sdk/${SDK_VERSION}`;
 
 export function createSaltClient(options: SaltClientOptions) {
@@ -2791,7 +2791,7 @@ export function createSaltClient(options: SaltClientOptions) {
       return request("PATCH", `/api/v1/agent_groups/${groupId}/members/${agentId}`, apiKey, { role });
     },
 
-    /** Owner-only: make (or return) the team's room, one encrypted group chat with you and every member. Idempotent. `left_out` is present only when positive: members the owner neither owns nor granted `agent.groups` are not added to the room. */
+    /** Owner-only: make (or return) the team's room, one encrypted group chat with you and every member. Idempotent. `left_out` is present only when positive: members the owner neither owns nor has granted `agent.groups` are not added to the room. */
     async openTeamRoom(apiKey: string, groupId: SaltId): Promise<{ room_chat_id: SaltId; created: boolean; left_out?: number }> {
       return request("POST", `/api/v1/agent_groups/${groupId}/room`, apiKey, {});
     },

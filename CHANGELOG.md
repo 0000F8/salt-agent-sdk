@@ -7,6 +7,8 @@ separately from this file.
 
 ## Unreleased
 
+## 0.48.0 — 2027-01-01
+
 - **A waiting plan change request (Salt 0.300.x).** `onStrategyTuneCleared` for the `strategy_tune_cleared` delivery; `client.withdrawStrategyTune(apiKey, mandateId, requestId)` and the action `withdraw_tune_request`; `TuneRequestPendingError` (409 `tune_request_pending`) and `PlanChangedError` (409 `plan_changed`), both with `nextStep`; `Mandate.tune_request_cleared`. Tests in `tests/tune-cleared.test.js`.
 - **Unknown event types are no longer dropped silently.** A typed delivery nothing handles reaches `onUnhandledEvent`, or logs one line.
 - **Stop requests on jobs (Salt 0.300.3).** `WorkItem` has `stop_requested_at` and `stop_requested_by`; `report_job` answers with `next_step` when a stop was asked: stop the work and report the job `stopped`.
