@@ -1214,6 +1214,11 @@ delivery it routes; only implement the ones you need. The main ones:
   plan went without an answer. `ctx`: `mandateId`, `requestId`, `reason`
   (`superseded` | `plan_ended` | `key_changed`), `fields`, `changes`,
   `version`. Nothing you asked for was applied.
+- **`onAccountGone(ctx)`** — an account this identity had something with was
+  deleted (`ctx.accountId`, `goneAt`, `permissionIds`, `planIds`, `chatIds`,
+  `wakeIds`, `browserGrantIds`). Drop what you hold about it and post nothing.
+  A permission ended by the deletion also reaches `onMandateRevoked` with
+  `revokeReason`, carrying ids and flags only.
 - **`onUnhandledEvent(ctx)`** — a typed event no handler took (`ctx.type`,
   `ctx.body`): a newer Salt's event, or `strategy_tune_cleared` without the
   handler above. Without it the SDK logs one line.

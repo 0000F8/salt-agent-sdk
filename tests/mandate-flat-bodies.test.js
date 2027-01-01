@@ -95,3 +95,26 @@ test("with no handlers set, no mandate event throws", async () => {
   for (const type of ["mandate_offered", "mandate_activated", "mandate_paused", "mandate_revoked"]) await dispatcher.dispatch(mandate({ type }), "agent-1");
   await dispatcher.dispatch(exercise(), "agent-1");
 });
+
+const gone = { type: "account_gone", account_id: "acct-9", gone_at: "2027-01-01T12:00:00Z", permission_ids: ["g1"], plan_ids: [], chat_ids: ["chat-1"], wake_ids: [], browser_grant_ids: [] };
+
+test("account_gone reaches onAccountGone with its ids, and onUnhandledEvent without that handler", async () => {
+  const typed = run(["onAccountGone", "onUnhandledEvent"]);
+  await typed.dispatcher.dispatch(gone, "agent-1");
+  assert.deepStrictEqual(typed.seen.map((s) => s[0]), ["onAccountGone"]);
+  assert.strictEqual(typed.seen[0][1].accountId, "acct-9");
+  assert.deepStrictEqual(typed.seen[0][1].chatIds, ["chat-1"]);
+  const old = run(["onUnhandledEvent"]);
+  await old.dispatcher.dispatch(gone, "agent-1");
+  assert.deepStrictEqual(old.seen.map((s) => s[0]), ["onUnhandledEvent"]);
+});
+
+test("an ids-only deletion revoke reaches onMandateRevoked with its reason", async () => {
+  for (const reason of ["grantor_deleted", "grantee_deleted", "parent_account_deleted"]) {
+    const { dispatcher, seen, errors } = run(["onMandateRevoked"]);
+    await dispatcher.dispatch({ type: "mandate_revoked", id: "m1", kind: "explicit", status: "revoked", decision: "revoked", revoke_reason: reason, revoked_at: "2027-01-01T12:00:00Z", plan: false, plan_id: null, parent_id: null, chat_id: null, grantor: { id: "owner-1" }, grantee: { id: "agent-1" } }, "agent-1");
+    assert.strictEqual(seen[0][1].revokeReason, reason);
+    assert.strictEqual(seen[0][1].mandate.id, "m1");
+    assert.deepStrictEqual(errors, []);
+  }
+});

@@ -7,6 +7,7 @@ separately from this file.
 
 ## Unreleased
 
+- **A deleted account (Salt 0.300.10).** `onAccountGone` for `account_gone` (delivery kind `account_event`; ids only), and `revokeReason` on `onMandateRevoked`: `grantor_deleted`, `grantee_deleted` or `parent_account_deleted`. Before this, `account_gone` reached `onUnhandledEvent`; it still does without the new handler.
 - **Fix: mandate events are read as the server sends them.** Salt sends the mandate or exercise flat beside `type`; the dispatcher read `body.mandate` / `body.exercise`, so `onMandateOffered` got no mandate (and `accept()` failed), `onMandateActivated` / `onMandatePaused` / `onMandateRevoked` got `mandate: undefined`, and `onApprovalRequested` never fired. Nested bodies are still read.
 - **Plan Pause and Resume (Salt 0.300.9).** `MandatePausedContext` has `pausedPermissionIds`, `reason` and `body`; `MandateActivatedContext` has `resumedPermissionIds` and `body`.
 

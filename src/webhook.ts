@@ -616,7 +616,28 @@ export interface MemberKeyChangedContext {
 
 export interface MandateRevokedContext {
   identity: AgentIdentity;
+  /** When an account was deleted this carries ids and flags only: no label, goal, reason or capabilities. */
   mandate: Mandate;
+  /** Set when a deletion ended it. `parent_account_deleted` ends this one permission only: the grantor's account still exists. */
+  revokeReason?: RevokeReason;
+}
+
+export type RevokeReason = "grantor_deleted" | "grantee_deleted" | "parent_account_deleted" | (string & {});
+
+/** An account you had something with was deleted (`account_gone`, delivery kind `account_event`). Ids only; each list holds what ended
+ *  for YOU and may be empty. Drop what you hold about `accountId` all the same, and post nothing: there is no chat to answer. */
+export interface AccountGoneContext {
+  identity?: AgentIdentity;
+  accountId: SaltId;
+  /** Null for an account purged before Salt sent this event. */
+  goneAt: string | null;
+  permissionIds: SaltId[];
+  planIds: SaltId[];
+  chatIds: SaltId[];
+  wakeIds: SaltId[];
+  browserGrantIds: SaltId[];
+  /** The raw event body. */
+  body: Record<string, unknown>;
 }
 
 /**
@@ -976,6 +997,8 @@ export interface WebhookServerOptions {
   onUnhandledEvent?: (ctx: UnhandledEventContext) => Promise<void> | void;
   /** A mandate this identity is party to was revoked. */
   onMandateRevoked?: (ctx: MandateRevokedContext) => Promise<void> | void;
+  /** An account was deleted. Without this handler the event reaches `onUnhandledEvent`. */
+  onAccountGone?: (ctx: AccountGoneContext) => Promise<void> | void;
   /** This identity is the PRINCIPAL of an ask-mode call someone acting for it just made, and it's
    *  waiting on a decision. See ApprovalRequestedContext -- call `ctx.decide("approve"|"deny")`. */
   onApprovalRequested?: (ctx: ApprovalRequestedContext) => Promise<void> | void;
@@ -2753,6 +2776,27 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
     }
   }
 
+  async function handleAccountGone(body: Record<string, unknown>, headerAgentId?: SaltId): Promise<void> {
+    if (!options.onAccountGone || body.account_id == null) return handleUnhandled(body, headerAgentId);
+    const all = identities.all();
+    const ids = (value: unknown): SaltId[] => (Array.isArray(value) ? (value as SaltId[]) : []);
+    try {
+      await options.onAccountGone({
+        identity: resolveMandateIdentity(headerAgentId) ?? (all.length === 1 ? all[0] : undefined),
+        accountId: body.account_id as SaltId,
+        goneAt: typeof body.gone_at === "string" ? body.gone_at : null,
+        permissionIds: ids(body.permission_ids),
+        planIds: ids(body.plan_ids),
+        chatIds: ids(body.chat_ids),
+        wakeIds: ids(body.wake_ids),
+        browserGrantIds: ids(body.browser_grant_ids),
+        body,
+      });
+    } catch (err) {
+      logger.error(`[webhook] onAccountGone failed: ${(err as Error).message}`);
+    }
+  }
+
   async function handleMandateLifecycleEvent(
     kind: "activated" | "paused" | "revoked",
     body: Record<string, unknown>,
@@ -2773,7 +2817,7 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
         ? { identity, mandate, pausedPermissionIds: pausePermissionIds, reason: pauseReason, body }
         : kind === "activated"
           ? { identity, mandate, resumedPermissionIds: ids(body.resumed_permission_ids), body }
-          : { identity, mandate };
+          : { identity, mandate, revokeReason: typeof body.revoke_reason === "string" ? body.revoke_reason : undefined };
     try {
       await (handler as (ctx: { identity: AgentIdentity; mandate: Mandate }) => Promise<void> | void)(ctx);
     } catch (err) {
@@ -3060,6 +3104,7 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
     if (body?.type === "mandate_activated") return handleMandateLifecycleEvent("activated", body, headerAgentId);
     if (body?.type === "mandate_paused") return handleMandateLifecycleEvent("paused", body, headerAgentId);
     if (body?.type === "mandate_revoked") return handleMandateLifecycleEvent("revoked", body, headerAgentId);
+    if (body?.type === "account_gone") return handleAccountGone(body, headerAgentId);
     if (body?.type === "strategy_tuned") return handleStrategyTuned(body, headerAgentId);
     if (body?.type === "strategy_tune_declined") return handleStrategyTuneDeclined(body, headerAgentId);
     if (body?.type === "strategy_tune_cleared") return handleStrategyTuneCleared(body, headerAgentId);
