@@ -63,7 +63,7 @@ test("a failing message handler and an unreadable request log no text", async (t
   assert.equal(handled, 1);
   assert.equal(bad.status, 400);
   assert.ok(!out.includes(MARK.slice(0, 7)), out);
-  assert.match(out, /onMessage failed: Error at=/);
+  assert.match(out, /onMessage failed: Error at=.*message left out/);
   assert.match(out, /unreadable request: SyntaxError/);
 });
 
@@ -75,10 +75,32 @@ test("a broken identity store and an unreachable Salt log no text", async (t) =>
   fs.writeFileSync(file, `[${MARK}]`);
 
   sdk.createIdentityStore(file);
-  await sdk.reconcileIdentityIds(store, { whoAmI: async () => { throw new Error(MARK); } });
+  await sdk.reconcileIdentityIds(store, { whoAmI: async () => { throw new Error("connect ECONNREFUSED"); } });
 
   const out = done();
   assert.ok(!out.includes(MARK.slice(0, 7)), out);
   assert.match(out, /failed to parse store: SyntaxError/);
-  assert.match(out, /could not confirm the id of bot \(agent-1\): Error/);
+  assert.match(out, /could not confirm the id of bot \(agent-1\): connect ECONNREFUSED/);
+});
+
+test("an error that holds no chat content keeps its message, Salt's sentence and next step included", async (t) => {
+  const done = capture(t);
+  const dispatcher = sdk.createDispatcher({
+    client,
+    identities: store,
+    pgpPassphrase: "unused",
+    async onDescribeYourself() {
+      throw new sdk.SaltApiError("PATCH", `https://salt.test/api/v1/agent?q=${MARK}`, 422, { error: "That is too long.", next_step: "Send 300 characters." });
+    },
+    async onAccountGone() {
+      throw new Error("SALT_OWNER_ID is not set");
+    },
+  });
+  await dispatcher.dispatch({ type: "describe_yourself", agent: { id: "agent-1" }, agent_id: "agent-1" }, "agent-1");
+  await dispatcher.dispatch({ type: "account_gone", agent_id: "agent-1", account_id: "u-1" }, "agent-1");
+
+  const out = done();
+  assert.ok(!out.includes(MARK), out);
+  assert.match(out, /422: That is too long\. Next step: Send 300 characters\./);
+  assert.match(out, /SALT_OWNER_ID is not set/);
 });

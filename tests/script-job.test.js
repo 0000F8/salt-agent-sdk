@@ -81,7 +81,7 @@ test("runScriptJob: one failing source never stops the others, and is named", as
     logger: { error: (m) => logged.push(m) },
   });
   assert.deepStrictEqual(result, { fetched: 1, fresh: 1, posted: true, failedSources: ["broken"] });
-  assert.match(logged[0], /broken failed: Error at=/);
+  assert.match(logged[0], /broken failed: 503 from the feed/);
 });
 
 test("runScriptJob: a source that hangs is cut off by its timeout (and told to abort) while the others finish", async () => {

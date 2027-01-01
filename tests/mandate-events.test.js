@@ -207,7 +207,7 @@ test("a handler failure is caught and logged, never thrown out of dispatch", asy
     },
   });
   await dispatcher.dispatch({ type: "mandate_activated", mandate: baseMandate({ status: "active" }) }, "agent-1");
-  assert.ok(errors.some((m) => m.includes("onMandateActivated failed: Error")));
+  assert.ok(errors.some((m) => m.includes("onMandateActivated failed") && m.includes("boom")));
 });
 
 test("strategy_tuned reaches onStrategyTuned with the changes, the whole strategy and the version; no handler is a quiet no-op", async () => {

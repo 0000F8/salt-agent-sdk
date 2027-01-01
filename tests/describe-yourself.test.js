@@ -53,5 +53,5 @@ test("a handler that throws is logged, not raised", async () => {
   const d = sdk.createDispatcher({ client: { trackEvent() {} }, identities: store([agent]), pgpPassphrase: "x",
     logger: { info() {}, error: (m) => errs.push(m) }, onDescribeYourself: () => { throw new Error("boom"); } });
   await d.dispatch(body(), "agent-1");
-  assert.match(errs[0], /onDescribeYourself failed: Error at=/);
+  assert.match(errs[0], /onDescribeYourself failed: boom/);
 });

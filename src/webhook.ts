@@ -37,7 +37,7 @@ import * as sessions from "./sessions";
 import type { Session, SessionStore, SessionTurn } from "./sessions";
 import { parseWorkCancel } from "./work";
 import { withWorkingTurn, stopRunningTurn } from "./turn.js";
-import { errorLabel } from "./errorLabel.js";
+import { errorLabel, notePrivate, withPrivate } from "./errorLabel.js";
 
 const PGP_MESSAGE_RE = /^-----BEGIN PGP MESSAGE/;
 
@@ -1373,6 +1373,7 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
       if (preferred) {
         try {
           const plaintext = await pgp.decrypt(ciphertext, preferred.privateKey, pgpPassphrase);
+          notePrivate(plaintext);
           return { identity: preferred, plaintext };
         } catch {
           // The header named a real hosted identity, but this ciphertext
@@ -1384,6 +1385,7 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
       if (headerAgentId && sameId(candidate.saltAppId, headerAgentId)) continue; // already tried above
       try {
         const plaintext = await pgp.decrypt(ciphertext, candidate.privateKey, pgpPassphrase);
+        notePrivate(plaintext);
         return { identity: candidate, plaintext };
       } catch {
         // Not addressed to this identity -- try the next one.
@@ -1417,6 +1419,7 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
         if (!PGP_MESSAGE_RE.test(m.message)) continue;
         try {
           text = await pgp.decrypt(m.message, identity.privateKey, pgpPassphrase);
+          notePrivate(text);
         } catch {
           continue; // predates this identity joining the chat -- skip silently.
         }
@@ -1459,6 +1462,7 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
         if (!PGP_MESSAGE_RE.test(m.message)) continue;
         try {
           plaintext = await pgp.decrypt(m.message, identity.privateKey, pgpPassphrase);
+          notePrivate(plaintext);
         } catch {
           continue; // predates this identity joining the chat -- skip silently.
         }
@@ -1552,6 +1556,7 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
     if (!message.resource?.encrypted_key) return undefined;
     try {
       const metaJson = await pgp.decrypt(message.resource.encrypted_key, identity.privateKey, pgpPassphrase);
+      notePrivate(metaJson);
       const meta = JSON.parse(metaJson) as AttachmentMeta;
       const filename = meta.filename;
       const contentType = meta.content_type || "unknown";
@@ -1691,6 +1696,7 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
       // in the body is invisible to it and notifies nobody by itself.
       const mentions = explicitMentions ?? (addressHandle ? [addressee!.id] : undefined);
 
+      notePrivate(outgoing);
       const trail = delegations.drainTrail(identity.saltAppId, chatId);
       // Encrypt and post. On a 409 `stale_recipient_keys` (a member reset their chat key since the members were read)
       // the refusal carries the current members: encrypt again to those and send once more.
@@ -2880,6 +2886,7 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
     if (words === undefined && wordsArmored && exercise.decision === "approved") {
       try {
         words = await pgp.decrypt(wordsArmored, identity.privateKey, pgpPassphrase);
+        notePrivate(words);
       } catch (err) {
         logger.error(`[exercise ${exercise.id}] could not decrypt the approved words: ${errorLabel(err)}`);
       }
@@ -3089,7 +3096,12 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
     }
   }
 
-  async function dispatch(body: Record<string, unknown>, headerAgentId?: SaltId): Promise<void> {
+  // Every delivery runs with its content marked, so no log line repeats it.
+  function dispatch(body: Record<string, unknown>, headerAgentId?: SaltId): Promise<void> {
+    return withPrivate(body, () => route(body, headerAgentId));
+  }
+
+  async function route(body: Record<string, unknown>, headerAgentId?: SaltId): Promise<void> {
     if (body?.type === "browser_step") {
       recordBrowserStepEvent(body);
       return;

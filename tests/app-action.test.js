@@ -254,7 +254,7 @@ test("dispatch: a handler failure is caught and logged, never thrown out of disp
     },
   });
   await dispatcher.dispatch(appActionBody(), "agent-1");
-  assert.ok(errors.some((m) => m.includes("onAppAction failed: Error at=")));
+  assert.ok(errors.some((m) => m.includes("onAppAction failed") && m.includes("boom")));
 });
 
 // --- Socket transport: the same dispatcher, pushed instead of POSTed -------

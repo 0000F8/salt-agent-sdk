@@ -7,7 +7,7 @@ separately from this file.
 
 ## Unreleased
 
-- **Logs no longer hold error messages.** An error's message can quote message text (a JSON parse error quotes its input; a handler's error can quote anything), and Salt is end-to-end encrypted. Every SDK log line now gives the error's class, status, code, Salt API call and first stack frame. An unreadable webhook request answers 400 and logs one line. `SALT_LOG_ERROR_MESSAGES=1` adds messages back for local debugging.
+- **Logs never hold chat content.** An error's message is logged as before, except when it can quote decrypted text, a reply, a name or card and invoice contents: a parse error, or a message that repeats a string from the delivery being handled. Those lines give the class, status, code and first stack frame. An unreadable webhook request answers 400 and logs one line. `SALT_LOG_ERROR_MESSAGES=1` logs every message, for local debugging.
 
 ## 0.50.0 — 2027-01-01
 

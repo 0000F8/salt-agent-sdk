@@ -152,8 +152,8 @@ test("a throwing device handler is logged, not thrown", async () => {
   });
   await dispatcher.dispatch(endedBody(), AGENT_ID);
   await dispatcher.dispatch(backBody({ chat_id: null }), AGENT_ID);
-  assert.match(errors[0], /onDeviceSessionEnded failed: Error at=/);
-  assert.match(errors[1], /onDeviceBack failed: Error at=/);
+  assert.match(errors[0], /onDeviceSessionEnded failed: boom/);
+  assert.match(errors[1], /onDeviceBack failed: bang/);
 });
 
 test("device_back reaches onDeviceBack with every field, and reply() encrypts for the 1:1 and lands in the session", async () => {
