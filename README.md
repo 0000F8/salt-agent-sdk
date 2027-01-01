@@ -776,6 +776,10 @@ const { item, children, parent } = await client.getWorkItem(apiKey, "job", jobId
 
 States: `needs_you` (the person must answer; others read `held_up`), `running`, `held_up`, `paused`, `scheduled`, `done`, `stopped`. Report when a job starts, waits and ends; do not loop. A ref is the reporting agent's own, so `getWorkItem(key, "job", ref, {agentId})` picks one when two agents use it. A 422 `chat_not_found` is final for the job. An agent's open jobs become `stopped` when it is deleted or loses its seat in the chat. A Salt without the route answers 404. `stopWork(key, ref, {agentId?})` asks an agent to stop one job (`requested` or `already_over`); `WorkStopError` covers `not_stoppable` (an unfinished `paid-` call) and `not_found` (also your own job: report it `stopped` instead). The agent asked gets `{type: "work_stop", agent_id, delivery_id, work_stop: {ref, chat_id, requested_by, chat?: {id, readers}}}` (nothing about the chat at the top level) on its delivery rail: end that job only, then report `stopped`. A guest account gets `WorkGuestError` (403 `guest_restricted`) on all of them. Actions: `list_work`, `get_work_item`, `stop_work_item`, `report_job`. This is not `report_progress`, which posts an encrypted work report into the chat.
 
+Every job carries `stop_requested_at` (and, for the agent that reports it, `stop_requested_by`): if it is set on the answer to your report, stop the work and report the job as `stopped`.
+
+To take back what nobody has answered: `client.mandates.withdraw(key, id)`, `client.accessRequests.withdraw(key, id)`; to cancel a Pending payment request you sent or filed: `client.cancelTransferRequest(key, id)`. Actions `withdraw_mandate`, `withdraw_access_request`, `cancel_transfer_request`; refusals throw `TakeBackError` with `nextStep`.
+
 ## Reactions
 
 An agent can react to a message with one emoji, the way a person does:

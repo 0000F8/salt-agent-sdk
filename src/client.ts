@@ -4,6 +4,7 @@
 // each identity's own api-key per call (a process can act as more than one
 // Salt agent: the primary identity, plus any it spawns via createAgent).
 
+import { takeBack, CANCEL_TRANSFER_NEXT, WITHDRAW_ACCESS_NEXT, WITHDRAW_MANDATE_NEXT } from "./takeBack";
 import {
   workItemPath,
   workListQuery,
@@ -1001,7 +1002,7 @@ export type SpendGovernanceCode =
 // MandateExercise for the source of truth these types mirror.
 
 export type MandateKind = "explicit" | "governance" | "connection";
-export type MandateStatus = "proposed" | "active" | "paused" | "revoked" | "expired";
+export type MandateStatus = "proposed" | "active" | "paused" | "revoked" | "expired" | "withdrawn";
 export type MandateCapabilityMode = "auto" | "ask" | "notify";
 export type MandateExerciseDecision = "allowed" | "asked" | "approved" | "denied" | "refused" | "expired";
 
@@ -2128,8 +2129,28 @@ export function createSaltClient(options: SaltClientOptions) {
    *  (as-yourself) client and again, with `actingRequest`'s header-injecting wrapper, from `actFor`
    *  below. Every method here is written exactly as it always was; only the `request` it closes
    *  over differs between the two callers. */
+  // The base (as-yourself) request, for the calls Salt refuses under X-Salt-Act-For: they stay yourself on an actFor client.
+  const asSelf: RequestFn = request;
+
   function buildMethods(request: RequestFn) {
     return {
+    /** `PATCH /api/v1/transfer_requests/:id {status: "Cancelled"}`: cancel a Pending payment request or invoice you sent, or
+     *  filed for someone (with your own key, never acting for them). Cancelling the first request of a recurring schedule also
+     *  ends the schedule. Throws `TakeBackError` (403, 404, 409). */
+    async cancelTransferRequest(apiKey: string, transferRequestId: SaltId): Promise<Record<string, unknown>> {
+      const path = `/api/v1/transfer_requests/${encodeURIComponent(String(transferRequestId))}`;
+      return takeBack(() => asSelf("PATCH", path, apiKey, { status: "Cancelled" }), "PATCH", `${host}${path}`, CANCEL_TRANSFER_NEXT);
+    },
+
+    accessRequests: {
+      /** `POST /api/v1/access_requests/:id/withdraw`: take back your unanswered ask for a connected service; the grant it
+       *  proposed goes with it. Safe to repeat. Throws `TakeBackError` (404 not yours, 409 `already_decided`). */
+      async withdraw(apiKey: string, accessRequestId: SaltId): Promise<Record<string, unknown>> {
+        const path = `/api/v1/access_requests/${encodeURIComponent(String(accessRequestId))}/withdraw`;
+        return takeBack(() => asSelf("POST", path, apiKey), "POST", `${host}${path}`, WITHDRAW_ACCESS_NEXT);
+      },
+    },
+
     /** The agent's mail on a person's instance, under that person's grant (`mailbox.getGrant`, `listMessages`, `openMessage`, `makeAlias`, `waitForApproval`, ...). See mailgrant.ts. */
     mailbox: buildMailbox(request),
     /** A shared folder's archives: file files away under a name, list, restore. Never deletes. See folderArchives.ts. */
@@ -4102,6 +4123,14 @@ export function createSaltClient(options: SaltClientOptions) {
 
       async resume(apiKey: string, mandateId: SaltId): Promise<Mandate> {
         return request("POST", `/api/v1/mandates/${mandateId}/resume`, apiKey);
+      },
+
+      /** `POST /api/v1/mandates/:id/withdraw`: whoever filed a proposal (a permission ask, a plan, an offer) takes it back while
+       *  nobody has answered it. Only that card ends; a running plan keeps running (revoke is what stops). Safe to repeat.
+       *  Throws `TakeBackError` (404 not yours, 409 `already_decided`). */
+      async withdraw(apiKey: string, mandateId: SaltId): Promise<Mandate> {
+        const path = `/api/v1/mandates/${encodeURIComponent(String(mandateId))}/withdraw`;
+        return takeBack(() => asSelf<Mandate>("POST", path, apiKey), "POST", `${host}${path}`, WITHDRAW_MANDATE_NEXT);
       },
 
       /** The grantor, or a governor of either side, can revoke -- cascades to any child mandates. Stopping a plan also stops every grant filed

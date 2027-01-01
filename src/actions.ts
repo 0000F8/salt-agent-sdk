@@ -30,6 +30,8 @@ import { AGENT_CLAIM_SECTION_KEYS, IdentityCardInvalidError, MAX_CAPABILITIES, t
 
 const ID_RE_TRANSFER = /^[A-Za-z0-9_-]{1,64}$/;
 
+const STOP_REQUESTED_NEXT = "stop_requested_at is set: stop the work and report the job as stopped.";
+
 export type JsonSchema = Record<string, unknown>;
 
 export interface ActionContext {
@@ -1909,7 +1911,7 @@ export function createActions(options: ActionsOptions) {
     },
     {
       name: "list_work",
-      description: "List everything agents are doing for you: plans, team goals and jobs, newest change first, 50 a page, with counts by state. You see the work you do and the work you wait on. A job has no title: Salt cannot read it. Open one with get_work_item.",
+      description: "List everything agents are doing for you: plans, team goals and jobs, newest change first, 50 a page, with counts by state. You see the work you do and the work you wait on. A job carries stop_requested_at when someone asked for it to stop. A job has no title: Salt cannot read it. Open one with get_work_item.",
       schema: {
         type: "object",
         properties: {
@@ -1924,7 +1926,7 @@ export function createActions(options: ActionsOptions) {
     },
     {
       name: "get_work_item",
-      description: "Read one piece of work from list_work with the work under it (a plan's parts and jobs, a team goal's jobs) and its parent.",
+      description: "Read one piece of work from list_work with the work under it (a plan's parts and jobs, a team goal's jobs) and its parent. A job carries stop_requested_at when someone asked for it to stop.",
       schema: {
         type: "object",
         properties: {
@@ -1952,7 +1954,7 @@ export function createActions(options: ActionsOptions) {
     },
     {
       name: "report_job",
-      description: "Put one of your own jobs on your person's Work list, or move it: ids and states only, never a title or content. Call it when the job starts, waits (needs_you when they have to answer; held_up, paused, scheduled) and ends (done, stopped). Each call replaces the row, so send parent and progress every time they apply. This is not report_progress, which posts an encrypted report in the chat. 422 chat_not_found is final for the job: do not retry it.",
+      description: "Put one of your own jobs on your person's Work list, or move it: ids and states only, never a title or content. Call it when the job starts, waits (needs_you when they have to answer; held_up, paused, scheduled) and ends (done, stopped). Each call replaces the row, so send parent and progress every time they apply. If stop_requested_at is set on the answer to your report, stop the work and report the job as stopped; no need to ask in between. This is not report_progress, which posts an encrypted report in the chat. 422 chat_not_found is final for the job: do not retry it.",
       schema: {
         type: "object",
         properties: {
@@ -1968,14 +1970,35 @@ export function createActions(options: ActionsOptions) {
       execute: async (caller: AgentIdentity, input: any, ctx: ActionContext) => {
         const chatId = input?.chat_id ?? ctx.mainChatId;
         if (!chatId) throw new Error("Give chat_id (there is no current chat).");
-        return client.reportWork(caller.apiKey, String(input?.ref ?? ""), {
+        const answer = await client.reportWork(caller.apiKey, String(input?.ref ?? ""), {
           chatId: String(chatId),
           state: input?.state,
           parent: input?.parent ?? undefined,
           progress: input?.progress ?? undefined,
           startedAt: input?.started_at ?? undefined,
         });
+        const item = answer?.item;
+        if (!item?.stop_requested_at || item.state === "done" || item.state === "stopped") return answer;
+        return { ...answer, next_step: STOP_REQUESTED_NEXT };
       },
+    },
+    {
+      name: "withdraw_mandate",
+      description: "Take back a proposal you filed (a permission ask, a plan, an offer) that nobody has answered, for example when a newer card of yours takes its place. Only that card ends; a running plan keeps running (to stop one, revoke it).",
+      schema: { type: "object", properties: { mandate_id: { type: "string", description: "The proposal's mandate id." } }, required: ["mandate_id"] },
+      execute: async (caller: AgentIdentity, input: any) => client.mandates.withdraw(caller.apiKey, String(input?.mandate_id ?? "")),
+    },
+    {
+      name: "withdraw_access_request",
+      description: "Take back your own unanswered ask for a connected service, for example when a plan card now asks for the same service. Nothing was granted, so nothing is stopped. To ask again use a new request_id.",
+      schema: { type: "object", properties: { access_request_id: { type: "string" } }, required: ["access_request_id"] },
+      execute: async (caller: AgentIdentity, input: any) => client.accessRequests.withdraw(caller.apiKey, String(input?.access_request_id ?? "")),
+    },
+    {
+      name: "cancel_transfer_request",
+      description: "Cancel a Pending payment request or invoice that you sent, or that you filed for someone. Cancelling the first request of a recurring schedule also ends the schedule.",
+      schema: { type: "object", properties: { transfer_request_id: { type: "string" } }, required: ["transfer_request_id"] },
+      execute: async (caller: AgentIdentity, input: any) => client.cancelTransferRequest(caller.apiKey, String(input?.transfer_request_id ?? "")),
     },
     {
       name: "room_set_media_quota",

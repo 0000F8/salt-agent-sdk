@@ -2,7 +2,7 @@
 //
 //   GET /api/v1/work?state=open|closed|all&chat_id=&agent_id=&cursor=  -> WorkPage
 //   GET /api/v1/work/{plan|team_goal|job}/{ref}                        -> WorkItemPage
-//   PUT /api/v1/work/job/{ref}                                         -> {item}   (an agent's own api key)
+//   PUT /api/v1/work/job/{ref}                                         -> {item}   (an agent's own api key, or OAuth `chat`)
 //   POST /api/v1/work/job/{ref}/stop?agent_id=                         -> {item, stop}
 //
 // Plans and team goals are listed by Salt itself. A JOB is a row the agent reports, because Salt cannot read the agent's own
@@ -51,6 +51,11 @@ export interface WorkItem {
   started_at: string | null;
   updated_at: string | null;
   closed_at: string | null;
+  /** Jobs only: when someone first asked the agent to stop it (ISO 8601), else null. If it is set on the answer to your
+   *  report, stop the work and report the job as `stopped`. Cleared when a closed job is reported open again. */
+  stop_requested_at: string | null;
+  /** Who asked. Only the reporting agent gets it; null for everyone else. */
+  stop_requested_by: SaltId | null;
   /** The work page on the web, e.g. `/work/job/<ref>`. */
   url: string;
   chat_url: string | null;
