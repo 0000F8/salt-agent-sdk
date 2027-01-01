@@ -19,6 +19,7 @@
 import type { SaltClient } from "./client";
 import type { IdentityStore } from "./identities";
 import { sameId, type SaltId } from "./ids.js";
+import { errorLabel } from "./errorLabel.js";
 
 export interface ReconcileLogger {
   info: (msg: string) => void;
@@ -50,12 +51,14 @@ export async function reconcileIdentityIds(
 
     let canonical: SaltId | undefined;
     let failure: string | undefined;
+    let loggable: string | undefined; // the same failure as it may be logged
     let refused = false;
     try {
       canonical = (await client.whoAmI(identity.apiKey)).agent_id;
       if (!canonical) failure = "no agent_id in the response";
     } catch (err) {
       failure = (err as Error).message;
+      loggable = errorLabel(err);
       refused = (err as { status?: number }).status === 401;
     }
     if (failure !== undefined || !canonical) {
@@ -65,7 +68,7 @@ export async function reconcileIdentityIds(
       const error = failure ?? "no agent_id in the response";
       result.failed.push({ username: label, saltAppId: identity.saltAppId, error });
       if (!refused) {
-        logger.error(`[identities] could not confirm the id of ${label} (${identity.saltAppId}): ${error}`);
+        logger.error(`[identities] could not confirm the id of ${label} (${identity.saltAppId}): ${loggable ?? error}`);
         continue;
       }
       const told = toldRefused.get(store) ?? new Set<string>();

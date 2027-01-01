@@ -65,6 +65,7 @@ import type { SaltClient } from "./client";
 import * as pgp from "./crypto";
 import type { AgentIdentity } from "./identities";
 import { sameId, type SaltId } from "./ids.js";
+import { errorLabel } from "./errorLabel.js";
 
 export type WorkStatus = "running" | "waiting" | "done" | "failed" | "scheduled" | "cancelled";
 export type WorkKind = "delegation" | "task";
@@ -565,7 +566,7 @@ export function createWorkReporter(client: SaltClient) {
       return true;
     } catch (err) {
       // A report with no title is not sent: say so, since nothing else will.
-      console.warn(`[saltapp] work report not sent: ${(err as Error).message}`);
+      console.warn(`[saltapp] work report not sent: ${errorLabel(err)}`);
       return false;
     }
   }

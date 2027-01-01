@@ -34,6 +34,7 @@
 import { randomBytes } from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
+import { errorLabel } from "./errorLabel.js";
 
 // --- SeenStore ---------------------------------------------------------------
 
@@ -268,7 +269,7 @@ export async function runScriptJob<T>(options: ScriptJobOptions<T>): Promise<Scr
         const items = await withTimeout((signal) => fn({ signal }), timeoutMs, name);
         return { name, items: Array.isArray(items) ? items : [], ok: true as const };
       } catch (err) {
-        logger.error(`[script job] source ${name} failed: ${(err as Error).message}`);
+        logger.error(`[script job] source ${name} failed: ${errorLabel(err)}`);
         return { name, items: [] as T[], ok: false as const };
       }
     })
@@ -286,7 +287,7 @@ export async function runScriptJob<T>(options: ScriptJobOptions<T>): Promise<Scr
     try {
       k = String(key(item));
     } catch (err) {
-      logger.error(`[script job] key() threw, item skipped: ${(err as Error).message}`);
+      logger.error(`[script job] key() threw, item skipped: ${errorLabel(err)}`);
       continue;
     }
     if (inRun.has(k)) continue;
@@ -310,7 +311,7 @@ export async function runScriptJob<T>(options: ScriptJobOptions<T>): Promise<Scr
   } catch (err) {
     // The post already went out; throwing now would tell the scheduler it
     // did not. The cost is a possible repeat next run, so say so loudly.
-    logger.error(`[script job] posted, but marking ${freshKeys.length} item(s) seen failed (they may repeat): ${(err as Error).message}`);
+    logger.error(`[script job] posted, but marking ${freshKeys.length} item(s) seen failed (they may repeat): ${errorLabel(err)}`);
   }
   return result;
 }

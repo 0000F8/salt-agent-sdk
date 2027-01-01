@@ -17,6 +17,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 
 import { sameId, type SaltId } from "./ids.js";
+import { errorLabel } from "./errorLabel.js";
 
 export interface AgentIdentity {
   saltAppId: SaltId;
@@ -70,7 +71,7 @@ export function createIdentityStore(storePath: string = DEFAULT_STORE_PATH): Ide
       raw = fs.readFileSync(storePath, "utf8");
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
-        console.error("[identities] failed to read store:", (err as Error).message);
+        console.error("[identities] failed to read store:", errorLabel(err));
       }
       return;
     }
@@ -79,7 +80,7 @@ export function createIdentityStore(storePath: string = DEFAULT_STORE_PATH): Ide
         identities.set(mapKey(identity.saltAppId), identity);
       }
     } catch (err) {
-      console.error("[identities] failed to parse store:", (err as Error).message);
+      console.error("[identities] failed to parse store:", errorLabel(err));
     }
   }
 
@@ -88,7 +89,7 @@ export function createIdentityStore(storePath: string = DEFAULT_STORE_PATH): Ide
       fs.mkdirSync(path.dirname(storePath), { recursive: true });
       fs.writeFileSync(storePath, JSON.stringify(Array.from(identities.values()), null, 2));
     } catch (err) {
-      console.error("[identities] failed to persist store:", (err as Error).message);
+      console.error("[identities] failed to persist store:", errorLabel(err));
     }
   }
 

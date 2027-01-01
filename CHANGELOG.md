@@ -5,9 +5,10 @@ history. Starting here, notable changes to `salt-agent-sdk` are recorded
 against the version they ship in; `package.json`'s `version` is bumped
 separately from this file.
 
-## Unreleased
+## 0.51.0 — 2027-01-01
 
 - **What a work report must say.** The title is what the work is for ("Render the six Keeper shots"), never a tool or a count; the detail's first line is one sentence of description; `where` (new, also on `report_progress`) is the current step. Documented on `WorkReport` and in the `report_progress` description. `createWorkReporter` now logs a warning when a report is not sent, for example one with no title. The server accepts the same reports as before.
+- **Logs never hold chat content.** An error's message is logged as before, except when it can quote decrypted text, a reply, a name or card and invoice contents: a parse error, or a message that repeats a string from the delivery being handled. Those lines give the class, status, code and first stack frame. An unreadable webhook request answers 400 and logs one line. `SALT_LOG_ERROR_MESSAGES=1` logs every message, for local debugging.
 
 ## 0.50.0 — 2027-01-01
 
