@@ -11,6 +11,7 @@ import {
   workStopPath,
   WORK_STOP_CODES,
   WorkStopError,
+  WorkGuestError,
   type StopWorkOptions,
   type StopWorkResult,
   type GetWorkItemOptions,
@@ -2029,6 +2030,16 @@ export function createSaltClient(options: SaltClientOptions) {
     return result;
   }
 
+  /** The Work list's calls: a guest's 403 says what to do next. */
+  async function workRequest<T = any>(method: string, path: string, apiKey: string, body?: unknown): Promise<T> {
+    try {
+      return await request<T>(method, path, apiKey, body);
+    } catch (err) {
+      if (err instanceof SaltApiError && err.code === "guest_restricted") throw new WorkGuestError(method, `${host}${path}`, err.status, err.body);
+      throw err;
+    }
+  }
+
   async function turnQueueRequest<T>(method: string, path: string, apiKey: string, body?: unknown): Promise<T> {
     try {
       return await request<T>(method, path, apiKey, body);
@@ -3699,12 +3710,12 @@ export function createSaltClient(options: SaltClientOptions) {
      *  page. An agent sees the work it does and the work it waits on, as a person does. */
     async listWork(apiKey: string, opts: ListWorkOptions = {}): Promise<WorkPage> {
       const qs = workListQuery(opts);
-      return request("GET", `/api/v1/work${qs ? `?${qs}` : ""}`, apiKey);
+      return workRequest("GET", `/api/v1/work${qs ? `?${qs}` : ""}`, apiKey);
     },
 
     /** `GET /api/v1/work/:kind/:ref`: one item with what sits under it and above it. Unknown and not yours are the same 404. */
     async getWorkItem(apiKey: string, kind: WorkItemKind, ref: string, opts: GetWorkItemOptions = {}): Promise<WorkItemPage> {
-      return request("GET", workItemPath(kind, ref, opts), apiKey);
+      return workRequest("GET", workItemPath(kind, ref, opts), apiKey);
     },
 
     /** `PUT /api/v1/work/job/:ref`: say where one of your own jobs stands (ids and states only, idempotent; 201 first, 200
@@ -3714,7 +3725,7 @@ export function createSaltClient(options: SaltClientOptions) {
     async reportWork(apiKey: string, ref: string, params: ReportWorkParams): Promise<{ item: WorkItem }> {
       const body = workReportBody(ref, params);
       const path = `/api/v1/work/job/${encodeURIComponent(ref)}`;
-      return request("PUT", path, apiKey, body);
+      return workRequest("PUT", path, apiKey, body);
     },
 
     /** `POST /api/v1/work/job/:ref/stop`: ask an agent to stop one of its jobs, as the person the job is for or the agent's
@@ -3723,7 +3734,7 @@ export function createSaltClient(options: SaltClientOptions) {
     async stopWork(apiKey: string, ref: string, opts: StopWorkOptions = {}): Promise<StopWorkResult> {
       const path = workStopPath(ref, opts);
       try {
-        return await request<StopWorkResult>("POST", path, apiKey);
+        return await workRequest<StopWorkResult>("POST", path, apiKey);
       } catch (err) {
         if (err instanceof SaltApiError && WORK_STOP_CODES.includes(err.code ?? "")) throw new WorkStopError("POST", `${host}${path}`, err.status, err.body, ref);
         throw err;

@@ -92,3 +92,10 @@ test("a refused stop is a WorkStopError that says what to do next", async () => 
     await assert.rejects(client.stopWork("k", "paid-1"), (err) => err instanceof sdk.WorkStopError && err.code === code && err.status === status && /Answer the card/.test(err.message));
   }
 });
+
+test("a guest's 403 says so, with a next step, on every Work call", async () => {
+  const { client } = make(() => [403, { error: "Create a free account to do that.", code: "guest_restricted" }]);
+  for (const call of [() => client.listWork("k"), () => client.getWorkItem("k", "job", "j"), () => client.reportWork("k", "j", { chatId: "c1", state: "done" }), () => client.stopWork("k", "j")]) {
+    await assert.rejects(call(), (err) => err instanceof sdk.WorkGuestError && err.status === 403 && /guest account/.test(err.message));
+  }
+});

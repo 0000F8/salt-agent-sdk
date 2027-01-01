@@ -102,6 +102,20 @@ export class WorkStopError extends SaltApiError {
 
 export const WORK_STOP_CODES = ["not_stoppable", "not_found", "invalid_agent_id"];
 
+/** 403 `guest_restricted`: a guest account has no Work list, on any of the four calls. */
+export class WorkGuestError extends SaltApiError {
+  nextStep: string;
+
+  constructor(method: string, url: string, status: number, body: unknown) {
+    super(method, url, status, body);
+    this.name = "WorkGuestError";
+    this.nextStep = GUEST_NEXT_STEP;
+    this.message = `${this.message} ${this.nextStep}`;
+  }
+}
+
+export const GUEST_NEXT_STEP = "This is a guest account: create a full account (or use a full account's key), then call again.";
+
 /** The path of `POST /api/v1/work/job/:ref/stop`. */
 export function workStopPath(ref: string, opts: StopWorkOptions = {}): string {
   if (!WORK_JOB_REF.test(ref)) throw new TypeError("A job's ref is letters, digits, dot, colon, dash or underscore, at most 80.");
