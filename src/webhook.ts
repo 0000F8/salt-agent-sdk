@@ -512,7 +512,8 @@ export interface HandoffReceivedContext {
 // Six agent-rail events salt-api's MandateEventJob delivers, same as
 // card_interaction/invoice_paid -- a per-recipient, plaintext webhook POST
 // (X-Salt-Agent-Id names which of this process's identities it's for) whose
-// body carries `type` plus the mandate or exercise JSON verbatim (see
+// body carries `type` plus the mandate or exercise JSON verbatim, FLAT beside
+// it: there is no `mandate` or `exercise` key (see
 // client.ts's Mandate/MandateExercise). None of these are chat messages, so
 // unlike onMessage/onChatOpened there is no `session`/`reply()` here -- act
 // on the mandate/exercise directly through `client.mandates`, or the ctx
@@ -569,11 +570,22 @@ export interface MandateOfferedContext {
 export interface MandateActivatedContext {
   identity: AgentIdentity;
   mandate: Mandate;
+  /** A plan's Resume: the permissions it restored (also `[]` when there were none to restore). Empty on any other activation;
+   *  `"resumed_permission_ids" in body` tells the two apart. */
+  resumedPermissionIds: SaltId[];
+  /** The raw event body. */
+  body: Record<string, unknown>;
 }
 
 export interface MandatePausedContext {
   identity: AgentIdentity;
   mandate: Mandate;
+  /** A plan's Pause: the permissions asked for the plan that were paused with it. Empty on any other pause. */
+  pausedPermissionIds: SaltId[];
+  /** The event's `reason`. On a plan's Pause it is Salt's sentence about what was paused. */
+  reason?: string;
+  /** The raw event body. */
+  body: Record<string, unknown>;
 }
 
 /** The members a 409 `stale_recipient_keys` refusal names (`members:[{id, public_key, public_fingerprint}]`), or null for any other error. */
@@ -2626,10 +2638,23 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
     }
   }
 
-  async function handleMandateOffered(body: { mandate: Mandate }, headerAgentId?: SaltId): Promise<void> {
-    const identity = resolveMandateIdentity(headerAgentId, body.mandate?.grantee?.id);
+  // salt-api sends the mandate FLAT beside `type` (MandateEventJob: `as_json_public.merge(type:)`); a nested `mandate` is still read.
+  function mandateOf(body: Record<string, unknown>): Mandate | undefined {
+    if (body.mandate && typeof body.mandate === "object") return body.mandate as Mandate;
+    return body.id != null ? (body as unknown as Mandate) : undefined;
+  }
+
+  // The same for an exercise; only an exercise names a `capability`.
+  function exerciseOf(body: Record<string, unknown>): MandateExercise | undefined {
+    if (body.exercise && typeof body.exercise === "object") return body.exercise as MandateExercise;
+    return typeof body.capability === "string" ? (body as unknown as MandateExercise) : undefined;
+  }
+
+  async function handleMandateOffered(body: Record<string, unknown>, headerAgentId?: SaltId): Promise<void> {
+    const mandate = mandateOf(body);
+    if (!mandate) return handleUnhandled(body, headerAgentId);
+    const identity = resolveMandateIdentity(headerAgentId, mandate.grantee?.id, mandate.grantor?.id);
     if (!identity || !options.onMandateOffered) return;
-    const mandate = body.mandate;
     const ctx: MandateOfferedContext = {
       identity,
       mandate,
@@ -2730,17 +2755,27 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
 
   async function handleMandateLifecycleEvent(
     kind: "activated" | "paused" | "revoked",
-    body: { mandate: Mandate },
+    body: Record<string, unknown>,
     headerAgentId?: SaltId
   ): Promise<void> {
-    const mandate = body.mandate;
-    const identity = resolveMandateIdentity(headerAgentId, mandate?.grantee?.id, mandate?.grantor?.id);
+    const mandate = mandateOf(body);
+    if (!mandate) return handleUnhandled(body, headerAgentId);
+    const identity = resolveMandateIdentity(headerAgentId, mandate.grantee?.id, mandate.grantor?.id);
     const handler = kind === "activated" ? options.onMandateActivated : kind === "paused" ? options.onMandatePaused : options.onMandateRevoked;
     if (!identity) return;
-    if (kind === "activated" && options.onGrantDecided && String(identity.saltAppId).toLowerCase() === String(mandate?.grantee?.id).toLowerCase()) await fireGrantDecided(identity, body as Record<string, unknown>, true, mandate, undefined);
+    if (kind === "activated" && options.onGrantDecided && String(identity.saltAppId).toLowerCase() === String(mandate.grantee?.id).toLowerCase()) await fireGrantDecided(identity, body, true, mandate, undefined);
     if (!handler) return;
+    const ids = (value: unknown): SaltId[] => (Array.isArray(value) ? (value as SaltId[]) : []);
+    const pausePermissionIds = ids(body.paused_permission_ids);
+    const pauseReason = Array.isArray(body.paused_permission_ids) && typeof body.reason === "string" ? body.reason : undefined;
+    const ctx =
+      kind === "paused"
+        ? { identity, mandate, pausedPermissionIds: pausePermissionIds, reason: pauseReason, body }
+        : kind === "activated"
+          ? { identity, mandate, resumedPermissionIds: ids(body.resumed_permission_ids), body }
+          : { identity, mandate };
     try {
-      await (handler as (ctx: { identity: AgentIdentity; mandate: Mandate }) => Promise<void> | void)({ identity, mandate });
+      await (handler as (ctx: { identity: AgentIdentity; mandate: Mandate }) => Promise<void> | void)(ctx);
     } catch (err) {
       logger.error(`[mandate ${mandate.id}] onMandate${kind[0].toUpperCase()}${kind.slice(1)} failed: ${(err as Error).message}`);
     }
@@ -2774,9 +2809,10 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
     }
   }
 
-  async function handleApprovalRequested(body: { exercise: MandateExercise }, headerAgentId?: SaltId): Promise<void> {
-    const exercise = body.exercise;
-    const identity = resolveMandateIdentity(headerAgentId, exercise?.principal?.id);
+  async function handleApprovalRequested(body: Record<string, unknown>, headerAgentId?: SaltId): Promise<void> {
+    const exercise = exerciseOf(body);
+    if (!exercise) return handleUnhandled(body, headerAgentId);
+    const identity = resolveMandateIdentity(headerAgentId, exercise.principal?.id);
     if (!identity || !options.onApprovalRequested) return;
     const ctx: ApprovalRequestedContext = {
       identity,
@@ -2818,15 +2854,15 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
     };
   }
 
-  async function handleApprovalDecided(body: { exercise?: MandateExercise }, headerAgentId?: SaltId): Promise<void> {
-    // salt-api sends the decided exercise FLAT (`{type, id, capability, decision, performed?, ...}`, MandateEventJob); an older shape nests it under `exercise`.
-    const exercise = (body.exercise ?? (typeof (body as { capability?: unknown }).capability === "string" ? (body as unknown as MandateExercise) : undefined)) as MandateExercise;
-    const identity = resolveMandateIdentity(headerAgentId, exercise?.actor?.id);
+  async function handleApprovalDecided(body: Record<string, unknown>, headerAgentId?: SaltId): Promise<void> {
+    const exercise = exerciseOf(body);
+    if (!exercise) return handleUnhandled(body, headerAgentId);
+    const identity = resolveMandateIdentity(headerAgentId, exercise.actor?.id);
     if (!identity) return;
-    if (options.onGrantDecided) await fireGrantDecided(identity, body as Record<string, unknown>, exercise?.decision === "approved", undefined, exercise);
+    if (options.onGrantDecided) await fireGrantDecided(identity, body, exercise.decision === "approved", undefined, exercise);
     if (!options.onApprovalDecided) return;
     try {
-      await options.onApprovalDecided({ identity, exercise, approved: exercise?.decision === "approved", ask: await approvalDecidedAsk(identity, exercise) });
+      await options.onApprovalDecided({ identity, exercise, approved: exercise.decision === "approved", ask: await approvalDecidedAsk(identity, exercise) });
     } catch (err) {
       logger.error(`[exercise ${exercise.id}] onApprovalDecided failed: ${(err as Error).message}`);
     }
@@ -3020,15 +3056,15 @@ export function createDispatcher(options: WebhookServerOptions): Dispatcher {
     if (body?.type === "member_key_changed") return handleMemberKeyChanged(body, headerAgentId);
     if (body?.type === "handoff_confirmed") return handleHandoffConfirmed(body as never);
     if (body?.type === "handoff_received") return handleHandoffReceived(body as never);
-    if (body?.type === "mandate_offered") return handleMandateOffered(body as never, headerAgentId);
-    if (body?.type === "mandate_activated") return handleMandateLifecycleEvent("activated", body as never, headerAgentId);
-    if (body?.type === "mandate_paused") return handleMandateLifecycleEvent("paused", body as never, headerAgentId);
-    if (body?.type === "mandate_revoked") return handleMandateLifecycleEvent("revoked", body as never, headerAgentId);
+    if (body?.type === "mandate_offered") return handleMandateOffered(body, headerAgentId);
+    if (body?.type === "mandate_activated") return handleMandateLifecycleEvent("activated", body, headerAgentId);
+    if (body?.type === "mandate_paused") return handleMandateLifecycleEvent("paused", body, headerAgentId);
+    if (body?.type === "mandate_revoked") return handleMandateLifecycleEvent("revoked", body, headerAgentId);
     if (body?.type === "strategy_tuned") return handleStrategyTuned(body, headerAgentId);
     if (body?.type === "strategy_tune_declined") return handleStrategyTuneDeclined(body, headerAgentId);
     if (body?.type === "strategy_tune_cleared") return handleStrategyTuneCleared(body, headerAgentId);
-    if (body?.type === "approval_requested") return handleApprovalRequested(body as never, headerAgentId);
-    if (body?.type === "approval_decided") return handleApprovalDecided(body as never, headerAgentId);
+    if (body?.type === "approval_requested") return handleApprovalRequested(body, headerAgentId);
+    if (body?.type === "approval_decided") return handleApprovalDecided(body, headerAgentId);
     if (body?.type === "mail_grant_changed") return handleMailGrantChanged(body, headerAgentId);
     if (body?.type === "wake") return handleWake(body, headerAgentId);
     if (body?.type === "stop_turn") return handleStopTurn(body, headerAgentId);

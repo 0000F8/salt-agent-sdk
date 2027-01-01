@@ -7,6 +7,9 @@ separately from this file.
 
 ## Unreleased
 
+- **Fix: mandate events are read as the server sends them.** Salt sends the mandate or exercise flat beside `type`; the dispatcher read `body.mandate` / `body.exercise`, so `onMandateOffered` got no mandate (and `accept()` failed), `onMandateActivated` / `onMandatePaused` / `onMandateRevoked` got `mandate: undefined`, and `onApprovalRequested` never fired. Nested bodies are still read.
+- **Plan Pause and Resume (Salt 0.300.9).** `MandatePausedContext` has `pausedPermissionIds`, `reason` and `body`; `MandateActivatedContext` has `resumedPermissionIds` and `body`.
+
 ## 0.49.0 — 2027-01-01
 
 - **A deleted or re-keyed agent no longer looks like a fault of the whole service.** `IdentityStore.remove(id)` forgets an identity. When Salt refuses an identity's api key (401), `reconcileIdentityIds` logs one line, once, naming the agent and the next step, and goes on with the others.
