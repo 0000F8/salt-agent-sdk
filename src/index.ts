@@ -7,6 +7,7 @@ export * from "./unread";
 export * from "./turn";
 export * from "./notificationSettings";
 export * from "./handleCheck";
+export * from "./accountsExist";
 export * from "./emailVerification";
 export * from "./crypto";
 export * from "./largeFile";

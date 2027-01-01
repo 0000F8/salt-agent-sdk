@@ -5,6 +5,7 @@
 // Salt agent: the primary identity, plus any it spawns via createAgent).
 
 import { checkHandlesWith, HandleCheckError, type HandleStatus } from "./handleCheck.js";
+import { accountsExistRefusal, accountsExistWith, ACCOUNTS_EXIST_PATH, type AccountsExist } from "./accountsExist.js";
 import { takeBack, CANCEL_TRANSFER_NEXT, WITHDRAW_ACCESS_NEXT, WITHDRAW_MANDATE_NEXT, WITHDRAW_TUNE_NEXT } from "./takeBack";
 import { PlanChangedError, TuneRequestPendingError } from "./planRefusals";
 import {
@@ -2304,6 +2305,18 @@ export function createSaltClient(options: SaltClientOptions) {
           throw err;
         }
       }, handles);
+    },
+
+    /** `POST /api/v1/accounts/exist`: which of these account ids still exist (salt-api 0.300.10). Over 100 is sent as several requests.
+     *  A 422 throws {@link AccountsExistError}; a 404 means the server does not have the route yet: cannot tell. */
+    async accountsExist(apiKey: string, ids: SaltId[]): Promise<AccountsExist> {
+      return accountsExistWith(async (body) => {
+        try {
+          return await request("POST", ACCOUNTS_EXIST_PATH, apiKey, body);
+        } catch (err) {
+          throw accountsExistRefusal(err, `${host}${ACCOUNTS_EXIST_PATH}`);
+        }
+      }, ids);
     },
 
     // --- Notification settings (salt-api 0.275.0; see notificationSettings.ts) ---

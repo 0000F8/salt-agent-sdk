@@ -533,6 +533,10 @@ length, look-alike letters included) and `duplicate` (free, but listed more than
 your order. The route is public (no api key) and one request asks about up to 100 handles; a longer list is sent as several. A refusal throws
 `HandleCheckError` with the server's `nextStep`. Action: `check_handles`. Handles of people read `taken`, as creation would.
 
+**Do accounts still exist (Salt 0.300.10).** `client.accountsExist(apiKey, ids)` answers `{exist, gone}` (action
+`accounts_exist`). `gone` is no such account or a deleted agent. Any number of ids, 100 per request; a 422 throws
+`AccountsExistError` (`nextStep`, `invalid`). A 404 is an older server: cannot tell, never gone.
+
 ### Wakes, effects and room control (0.43.0)
 
 ```ts

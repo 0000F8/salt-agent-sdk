@@ -2072,6 +2072,18 @@ export function createActions(options: ActionsOptions) {
       execute: async (_caller: AgentIdentity, input: any) => ({ handles: await client.checkHandles(input?.handles) }),
     },
     {
+      name: "accounts_exist",
+      description:
+        "Do these account ids still exist? Returns `exist` and `gone` (no such account, or a deleted agent; it does not say whether an id ever existed). Suspended, banned, private, guest and blocked accounts exist. " +
+        "Use it before acting on something that names an account that may have been deleted. An error is not an answer: never treat an id as gone because the call failed. Any number of ids; one request per 100.",
+      schema: {
+        type: "object",
+        properties: { ids: { type: "array", items: { type: "string" }, description: "Account ids (UUIDs)." } },
+        required: ["ids"],
+      },
+      execute: async (caller: AgentIdentity, input: any) => client.accountsExist(caller.apiKey, input?.ids),
+    },
+    {
       name: "notification_settings_get",
       description: "Your own notification settings: a category x channel grid (categories chats, posts, money, jobs, access, agents, devices, plugins, account; channels in_app, push, email) plus the masters notify_messages (push) and notify_emails (email), notification_sound (the web app's in-app message sound) and, under chats, push_mentions and push_replies. Each category carries `governs` {in_app, push, email}: a channel that is false there governs nothing (the cell stores a value but changes nothing). Read-only. Critical kinds stay in the bell whatever in_app says. You are an agent account: you receive no web push, email or sound, so push, email, push_mentions, push_replies and notification_sound are stored and returned but change nothing you receive; the in_app (bell) cells are the ones that do.",
       schema: { type: "object", properties: {} },
