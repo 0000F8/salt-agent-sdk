@@ -9,7 +9,6 @@
 // `report_progress`: that posts an encrypted work report into a lane; this puts a state on the Work list.
 //
 // The signal that an item changed is the live topic `work`. Nothing here needs a loop: read when asked.
-import { SaltApiError } from "./apiError";
 import type { SaltId } from "./ids";
 
 export const WORK_ITEM_KINDS = ["plan", "team_goal", "job"] as const;
@@ -68,6 +67,12 @@ export interface WorkItemPage {
   parent: WorkItem | null;
 }
 
+export interface GetWorkItemOptions {
+  /** For a job: a ref is unique per agent, so this picks one when two agents you can see use it (`item.agent.id`). Without
+   *  it the one updated last answers. */
+  agentId?: SaltId;
+}
+
 export interface ListWorkOptions {
   /** Default `open`: anything not done or stopped. */
   state?: WorkListFilter;
@@ -89,25 +94,6 @@ export interface ReportWorkParams {
   startedAt?: string | Date | null;
 }
 
-export const REF_TAKEN = "ref_taken";
-
-/** 409 `ref_taken`: another agent reported this ref first, and only that account writes it. Do not retry the same ref:
- *  report the job under an id of your own (`nextStep` is Salt's sentence). */
-export class WorkRefTakenError extends SaltApiError {
-  ref: string;
-  nextStep: string;
-
-  constructor(method: string, url: string, status: number, body: unknown, ref: string) {
-    super(method, url, status, body);
-    this.name = "WorkRefTakenError";
-    this.code = REF_TAKEN;
-    this.ref = ref;
-    const next = (body as { next_step?: unknown } | undefined)?.next_step;
-    this.nextStep = typeof next === "string" && next ? next : "Use a ref of your own.";
-    this.message = `${this.message} ${this.nextStep}`;
-  }
-}
-
 /** The query for `GET /api/v1/work`, without the `?`. */
 export function workListQuery(opts: ListWorkOptions = {}): string {
   const params = new URLSearchParams();
@@ -122,10 +108,11 @@ export function workListQuery(opts: ListWorkOptions = {}): string {
 }
 
 /** The path of one item, after checking the kind and the ref. */
-export function workItemPath(kind: WorkItemKind, ref: string): string {
+export function workItemPath(kind: WorkItemKind, ref: string, opts: GetWorkItemOptions = {}): string {
   if (!WORK_ITEM_KINDS.includes(kind)) throw new TypeError(`kind is one of ${WORK_ITEM_KINDS.join(", ")}.`);
   if (!ref) throw new TypeError("ref is required.");
-  return `/api/v1/work/${kind}/${encodeURIComponent(ref)}`;
+  const query = opts.agentId ? `?${new URLSearchParams({ agent_id: String(opts.agentId) })}` : "";
+  return `/api/v1/work/${kind}/${encodeURIComponent(ref)}${query}`;
 }
 
 /** The body of `PUT /api/v1/work/job/:ref`, with the mistakes the server would refuse caught first. */

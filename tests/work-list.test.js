@@ -40,20 +40,16 @@ test("reportWork refuses a bad ref, state or progress before any request", async
   assert.strictEqual(calls.length, 0);
 });
 
-test("409 ref_taken is a WorkRefTakenError that says what to do next", async () => {
-  const { client } = make(() => [409, { error: "That ref belongs to another agent's job.", code: "ref_taken", next_step: "Use a ref of your own." }]);
-  await assert.rejects(client.reportWork("k", "job-1", { chatId: "c1", state: "running" }), (err) => {
-    assert.ok(err instanceof sdk.WorkRefTakenError && err instanceof sdk.SaltApiError);
-    assert.strictEqual(err.ref, "job-1");
-    assert.strictEqual(err.nextStep, "Use a ref of your own.");
-    assert.match(err.message, /another agent's job\..*Use a ref of your own\./);
-    return true;
-  });
+test("a job ref is the agent's own: getWorkItem takes agentId to pick one", async () => {
+  const { calls, client } = make(() => [200, { item: ITEM }]);
+  await client.getWorkItem("k", "job", "job-1", { agentId: "a1" });
+  await actionsFor(client).execute("get_work_item", { kind: "job", ref: "job-1", agent_id: "a2" }, me, {});
+  assert.deepStrictEqual(calls.map((c) => c.path), ["/api/v1/work/job/job-1?agent_id=a1", "/api/v1/work/job/job-1?agent_id=a2"]);
 });
 
 test("a Salt without the route answers a plain 404 SaltApiError", async () => {
   const { client } = make(() => [404, { error: "Not found" }]);
-  await assert.rejects(client.reportWork("k", "job-1", { chatId: "c1", state: "running" }), (err) => err.status === 404 && !(err instanceof sdk.WorkRefTakenError));
+  await assert.rejects(client.reportWork("k", "job-1", { chatId: "c1", state: "running" }), (err) => err.status === 404);
 });
 
 test("listWork and getWorkItem read with the filters given", async () => {

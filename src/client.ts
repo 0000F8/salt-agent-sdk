@@ -5,11 +5,10 @@
 // Salt agent: the primary identity, plus any it spawns via createAgent).
 
 import {
-  REF_TAKEN,
-  WorkRefTakenError,
   workItemPath,
   workListQuery,
   workReportBody,
+  type GetWorkItemOptions,
   type ListWorkOptions,
   type ReportWorkParams,
   type WorkItem,
@@ -3699,22 +3698,18 @@ export function createSaltClient(options: SaltClientOptions) {
     },
 
     /** `GET /api/v1/work/:kind/:ref`: one item with what sits under it and above it. Unknown and not yours are the same 404. */
-    async getWorkItem(apiKey: string, kind: WorkItemKind, ref: string): Promise<WorkItemPage> {
-      return request("GET", workItemPath(kind, ref), apiKey);
+    async getWorkItem(apiKey: string, kind: WorkItemKind, ref: string, opts: GetWorkItemOptions = {}): Promise<WorkItemPage> {
+      return request("GET", workItemPath(kind, ref, opts), apiKey);
     },
 
     /** `PUT /api/v1/work/job/:ref`: say where one of your own jobs stands (ids and states only, idempotent; 201 first, 200
-     *  after). Send it when the job starts, waits and ends. Throws `WorkRefTakenError` when another agent owns the ref. A
-     *  Salt without the route answers 404 (`SaltApiError`). */
+     *  after). A ref is your own: another agent may use the same one. Send it when the job starts, waits and ends. A 422
+     *  `chat_not_found` (not your chat, or a blocked 1:1) is final for the job: do not retry. A Salt without the route answers
+     *  404 (`SaltApiError`). */
     async reportWork(apiKey: string, ref: string, params: ReportWorkParams): Promise<{ item: WorkItem }> {
       const body = workReportBody(ref, params);
       const path = `/api/v1/work/job/${encodeURIComponent(ref)}`;
-      try {
-        return await request<{ item: WorkItem }>("PUT", path, apiKey, body);
-      } catch (err) {
-        if (err instanceof SaltApiError && err.code === REF_TAKEN) throw new WorkRefTakenError("PUT", `${host}${path}`, err.status, err.body, ref);
-        throw err;
-      }
+      return request("PUT", path, apiKey, body);
     },
 
     /**

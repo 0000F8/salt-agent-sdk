@@ -1927,14 +1927,19 @@ export function createActions(options: ActionsOptions) {
       description: "Read one piece of work from list_work with the work under it (a plan's parts and jobs, a team goal's jobs) and its parent.",
       schema: {
         type: "object",
-        properties: { kind: { type: "string", enum: [...WORK_ITEM_KINDS] }, ref: { type: "string", description: "The item's ref." } },
+        properties: {
+          kind: { type: "string", enum: [...WORK_ITEM_KINDS] },
+          ref: { type: "string", description: "The item's ref." },
+          agent_id: { type: "string", description: "For a job: whose ref this is (the item's agent.id), when two agents use the same one." },
+        },
         required: ["kind", "ref"],
       },
-      execute: async (caller: AgentIdentity, input: any) => client.getWorkItem(caller.apiKey, input?.kind, String(input?.ref ?? "")),
+      execute: async (caller: AgentIdentity, input: any) =>
+        client.getWorkItem(caller.apiKey, input?.kind, String(input?.ref ?? ""), { agentId: input?.agent_id ?? undefined }),
     },
     {
       name: "report_job",
-      description: "Put one of your own jobs on your person's Work list, or move it: ids and states only, never a title or content. Call it when the job starts, waits (needs_you when they have to answer; held_up, paused, scheduled) and ends (done, stopped). Each call replaces the row, so send parent and progress every time they apply. This is not report_progress, which posts an encrypted report in the chat. 409 ref_taken: use a ref of your own.",
+      description: "Put one of your own jobs on your person's Work list, or move it: ids and states only, never a title or content. Call it when the job starts, waits (needs_you when they have to answer; held_up, paused, scheduled) and ends (done, stopped). Each call replaces the row, so send parent and progress every time they apply. This is not report_progress, which posts an encrypted report in the chat. 422 chat_not_found is final for the job: do not retry it.",
       schema: {
         type: "object",
         properties: {
