@@ -23,10 +23,12 @@ test("screen_used and screen_note survive the result allow-list; an old computer
   assert.ok(!("screen_used" in old) && !("screen_note" in old) && !("files" in old));
 });
 
-test("files: whole sent refs and failures get through, anything else is dropped, at most 10", () => {
+test("files: whole sent refs and failures get through, anything else is dropped, capped at TASK_FILES_MAX", () => {
   const r = sdk.normalizeTaskResult({ status: "done", files: [{ ...sent, extra: 1 }, { path: "/tmp/x", error: "too big" }, { message_id: "m2" }, "s"] });
   assert.deepEqual(r.files, [sent, { path: "/tmp/x", error: "too big" }]);
-  assert.equal(sdk.normalizeTaskResult({ files: Array(20).fill(sent) }).files.length, sdk.TASK_FILES_MAX);
+  assert.equal(sdk.normalizeTaskResult({ files: Array(20).fill(sent) }).files.length, 20);
+  assert.ok(sdk.TASK_FILES_MAX >= 10_000);
+  assert.equal(sdk.normalizeTaskResult({ files: Array(sdk.TASK_FILES_MAX + 5).fill(sent) }).files.length, sdk.TASK_FILES_MAX);
 });
 
 const CAPS = { "device.files.read": { mode: "auto", fileRoots: ["/Users/x"] } };

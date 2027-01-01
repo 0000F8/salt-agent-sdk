@@ -458,8 +458,8 @@ export const TASK_RESULT_STEPS_MAX = 60;
 export const TASK_CHECKED_WHAT_MAX = 200;
 export const TASK_ID_MAX = 64;
 export const TASK_SCREEN_NOTE_MAX = 300;
-/** At most this many files come back with one task. */
-export const TASK_FILES_MAX = 10;
+/** A sanity cap on one task result, not a file-size or transfer limit. */
+export const TASK_FILES_MAX = 10_000;
 /** The largest file the computer sends inside one message: Salt takes a 50 MiB attachment that way and AES-GCM
  *  adds 16 bytes. A bigger one is not refused: the computer seals it in chunks from disk (`salt-stream-v1`),
  *  uploads it in parts and names the upload in the message, so `SentFile.v` and `chunk_size` are set. Either way
