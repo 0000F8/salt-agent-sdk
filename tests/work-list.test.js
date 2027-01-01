@@ -75,3 +75,20 @@ test("actions: list_work, get_work_item and report_job, defaulting to the curren
   assert.deepStrictEqual(work[0].body, { chat_id: "c9", state: "needs_you" });
   await assert.rejects(actions.execute("report_job", { ref: "job-1", state: "done" }, me, {}), /chat_id/);
 });
+
+test("stopWork posts the stop, with agentId, and answers requested or already_over", async () => {
+  const { calls, client } = make((path) => (path.includes("job-2") ? [200, { item: ITEM, stop: "already_over" }] : [202, { item: ITEM, stop: "requested" }]));
+  assert.strictEqual((await client.stopWork("k", "job-1", { agentId: "a1" })).stop, "requested");
+  assert.strictEqual((await client.stopWork("k", "job-2")).stop, "already_over");
+  await actionsFor(client).execute("stop_work_item", { ref: "job-1" }, me, {});
+  assert.deepStrictEqual(calls.filter((c) => c.path.startsWith("/api/v1/work")).map((c) => [c.method, c.path]),
+    [["POST", "/api/v1/work/job/job-1/stop?agent_id=a1"], ["POST", "/api/v1/work/job/job-2/stop"], ["POST", "/api/v1/work/job/job-1/stop"]]);
+  await assert.rejects(client.stopWork("k", "a/b"), TypeError);
+});
+
+test("a refused stop is a WorkStopError that says what to do next", async () => {
+  for (const [status, code] of [[409, "not_stoppable"], [404, "not_found"]]) {
+    const { client } = make(() => [status, { error: "No.", code, next_step: "Answer the card." }]);
+    await assert.rejects(client.stopWork("k", "paid-1"), (err) => err instanceof sdk.WorkStopError && err.code === code && err.status === status && /Answer the card/.test(err.message));
+  }
+});

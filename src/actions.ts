@@ -1938,6 +1938,19 @@ export function createActions(options: ActionsOptions) {
         client.getWorkItem(caller.apiKey, input?.kind, String(input?.ref ?? ""), { agentId: input?.agent_id ?? undefined }),
     },
     {
+      name: "stop_work_item",
+      description: "Ask an agent to stop one of its jobs, as the person it is for or as the agent's owner. Only when asked to. stop is requested (the job changes when that agent reports stopped) or already_over. An unfinished paid- call cannot be stopped. For your own job, use report_job with state stopped instead.",
+      schema: {
+        type: "object",
+        properties: {
+          ref: { type: "string", description: "The job's ref, from list_work." },
+          agent_id: { type: "string", description: "Whose ref this is (the item's agent.id), when two agents use the same one." },
+        },
+        required: ["ref"],
+      },
+      execute: async (caller: AgentIdentity, input: any) => client.stopWork(caller.apiKey, String(input?.ref ?? ""), { agentId: input?.agent_id ?? undefined }),
+    },
+    {
       name: "report_job",
       description: "Put one of your own jobs on your person's Work list, or move it: ids and states only, never a title or content. Call it when the job starts, waits (needs_you when they have to answer; held_up, paused, scheduled) and ends (done, stopped). Each call replaces the row, so send parent and progress every time they apply. This is not report_progress, which posts an encrypted report in the chat. 422 chat_not_found is final for the job: do not retry it.",
       schema: {

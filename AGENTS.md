@@ -32,7 +32,7 @@ Run from the repo root. All verified directly in this repo, 2026-09-27.
   websocket instead of an HTTP route.
 - `src/socket.ts` — `createSocketClient`: socket mode for an agent with no
   public URL, no polling loop, over `AgentUpdatesChannel`.
-- `src/actions.ts` — `createActions()`: 80 Salt-platform actions as
+- `src/actions.ts` — `createActions()`: 81 Salt-platform actions as
   provider-agnostic JSON Schema tools (`toAnthropicTools`/`toOpenAITools`).
 - `src/transfer.ts` — `sendTransfer` / the `send_transfer` action: an agent pays
   from its own `agent_local` EVM wallet (dry run first, fail closed; the
@@ -997,6 +997,8 @@ Typed methods in `src/wakes.ts`; the same doors a person has (the rule is the ro
 - **Receiving.** `ctx.attachment.data` is set up to 50 MB. Above that, call `await ctx.attachment.saveTo("/data/in.mp4")`. It streams to disk, checks every chunk and leaves no file if anything is wrong.
 
 ## Your work (`src/workList.ts`)
+
+`client.stopWork(apiKey, ref, {agentId?})` is `POST /api/v1/work/job/:ref/stop` (action `stop_work_item`): `requested` or `already_over`, else `WorkStopError`. A `work_stop` delivery means end that one job, then report `stopped`.
 
 `client.listWork`, `client.getWorkItem` and `client.reportWork` are `GET /api/v1/work`, `GET /api/v1/work/:kind/:ref` and `PUT /api/v1/work/job/:ref` (actions `list_work`, `get_work_item`, `report_job`). Reports carry ids and states only; never add a title or content field. A report replaces the row. `report_job` (the Work list) is not `report_progress` (an encrypted report in a lane).
 

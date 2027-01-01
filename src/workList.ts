@@ -3,6 +3,7 @@
 //   GET /api/v1/work?state=open|closed|all&chat_id=&agent_id=&cursor=  -> WorkPage
 //   GET /api/v1/work/{plan|team_goal|job}/{ref}                        -> WorkItemPage
 //   PUT /api/v1/work/job/{ref}                                         -> {item}   (an agent's own api key)
+//   POST /api/v1/work/job/{ref}/stop?agent_id=                         -> {item, stop}
 //
 // Plans and team goals are listed by Salt itself. A JOB is a row the agent reports, because Salt cannot read the agent's own
 // lanes: ids and states only, never a title or any content. Send it when the job starts, waits and ends. This is not
@@ -10,6 +11,7 @@
 //
 // The signal that an item changed is the live topic `work`. Nothing here needs a loop: read when asked.
 import type { SaltId } from "./ids";
+import { SaltApiError } from "./apiError";
 
 export const WORK_ITEM_KINDS = ["plan", "team_goal", "job"] as const;
 export type WorkItemKind = (typeof WORK_ITEM_KINDS)[number];
@@ -71,6 +73,40 @@ export interface GetWorkItemOptions {
   /** For a job: a ref is unique per agent, so this picks one when two agents you can see use it (`item.agent.id`). Without
    *  it the one updated last answers. */
   agentId?: SaltId;
+}
+
+export type StopWorkOptions = GetWorkItemOptions;
+
+/** `requested` (202): the agent was asked; the job changes when it reports `stopped`, so show "Stopping" until then.
+ *  `already_over` (200): it is done or stopped already. Safe to repeat: each call asks again. */
+export interface StopWorkResult {
+  item: WorkItem;
+  stop: "requested" | "already_over";
+}
+
+/** A refused stop: `not_stoppable` (409, an unfinished `paid-` call), `not_found` (404: unknown, not yours to stop, or your
+ *  own job, which you end with `reportWork` instead) or `invalid_agent_id` (422). `nextStep` is Salt's sentence. */
+export class WorkStopError extends SaltApiError {
+  ref: string;
+  nextStep: string;
+
+  constructor(method: string, url: string, status: number, body: unknown, ref: string) {
+    super(method, url, status, body);
+    this.name = "WorkStopError";
+    this.ref = ref;
+    const next = (body as { next_step?: unknown } | undefined)?.next_step;
+    this.nextStep = typeof next === "string" ? next : "";
+    if (this.nextStep) this.message = `${this.message} ${this.nextStep}`;
+  }
+}
+
+export const WORK_STOP_CODES = ["not_stoppable", "not_found", "invalid_agent_id"];
+
+/** The path of `POST /api/v1/work/job/:ref/stop`. */
+export function workStopPath(ref: string, opts: StopWorkOptions = {}): string {
+  if (!WORK_JOB_REF.test(ref)) throw new TypeError("A job's ref is letters, digits, dot, colon, dash or underscore, at most 80.");
+  const query = opts.agentId ? `?${new URLSearchParams({ agent_id: String(opts.agentId) })}` : "";
+  return `/api/v1/work/job/${encodeURIComponent(ref)}/stop${query}`;
 }
 
 export interface ListWorkOptions {

@@ -8,6 +8,11 @@ import {
   workItemPath,
   workListQuery,
   workReportBody,
+  workStopPath,
+  WORK_STOP_CODES,
+  WorkStopError,
+  type StopWorkOptions,
+  type StopWorkResult,
   type GetWorkItemOptions,
   type ListWorkOptions,
   type ReportWorkParams,
@@ -3710,6 +3715,19 @@ export function createSaltClient(options: SaltClientOptions) {
       const body = workReportBody(ref, params);
       const path = `/api/v1/work/job/${encodeURIComponent(ref)}`;
       return request("PUT", path, apiKey, body);
+    },
+
+    /** `POST /api/v1/work/job/:ref/stop`: ask an agent to stop one of its jobs, as the person the job is for or the agent's
+     *  owner. `agentId` picks between agents that use one ref. Throws `WorkStopError` (`not_stoppable`, `not_found`,
+     *  `invalid_agent_id`). */
+    async stopWork(apiKey: string, ref: string, opts: StopWorkOptions = {}): Promise<StopWorkResult> {
+      const path = workStopPath(ref, opts);
+      try {
+        return await request<StopWorkResult>("POST", path, apiKey);
+      } catch (err) {
+        if (err instanceof SaltApiError && WORK_STOP_CODES.includes(err.code ?? "")) throw new WorkStopError("POST", `${host}${path}`, err.status, err.body, ref);
+        throw err;
+      }
     },
 
     /**
