@@ -295,7 +295,7 @@ For work with several items and no plan, put `progress: {"step":2,"of":3,"step_n
 
 Do not write these lines by hand; work.ts builds them:
 
-- `formatWorkReport({ id, status, title, step, of, stepNames })` writes the `progress:` line and, when `step` is 1 or more, `step=n/m`. It throws unless both are whole numbers with `0 <= step <= of <= 999`. The `report_progress` action takes `step`, `of` and `step_names`.
+- `formatWorkReport({ id, status, title, step, of, stepNames })` writes the `progress:` line and, when `step` is 1 or more, `step=n/m`. It throws unless both are whole numbers with `0 <= step <= of <= 2,147,483,647` (`MAX_WORK_ITEMS`, what salt-api stores). The `report_progress` action takes `step`, `of` and `step_names`.
 - `commitmentsReport(rows)` is the one report per chat (post it with `createWorkReporter(client).report`). A row needs `id`, `what` and `state`; a `done` or `released` row needs `ended_at`. Pass the whole list each time.
 - `commitmentWaitingReport(row)` is the waiting promise's own report under the same id, which is what notifies the person. It needs `needs`.
 - After a report that changes a plan's picture, call `client.progressSignal(apiKey, mandateId, { strategyId, kind })` (`kind`: `reading`, `step`, `part` or `commitment`) so open screens refetch. Only the agent running the plan may (403 `grantee_only`).

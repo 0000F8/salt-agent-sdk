@@ -136,7 +136,7 @@ export interface WorkReport {
   advantage?: Advantage;
   /** Items FINISHED so far, 0 or more, for work with several items. Give it with `of`: written as the `progress:` line, and as `step=n/m` when 1 or more. */
   step?: number;
-  /** Items in all, 1 to 999. */
+  /** Items in all, 1 to `MAX_WORK_ITEMS`. */
   of?: number;
   /** A short name for each item, in order, 12 at most. */
   stepNames?: string[];
@@ -146,19 +146,20 @@ export interface WorkReport {
 
 // --- Item counts --------------------------------------------------------------
 
-export const MAX_WORK_ITEMS = 999;
+/** The largest `of` salt-api stores for a job (WorkJob::STEPS_MAX): the integer column's ceiling, not a policy. */
+export const MAX_WORK_ITEMS = 2_147_483_647;
 export const MAX_STEP_NAMES = 12;
 const STEP_NAME_MAX = 120;
 
 export interface WorkProgress {
   /** Items finished, 0 or more, at most `of`. */
   step: number;
-  /** Items in all, 1 to 999. */
+  /** Items in all, 1 to `MAX_WORK_ITEMS`. */
   of: number;
   stepNames?: string[];
 }
 
-/** The `progress: {json}` line for work with several items. Throws on anything but whole numbers with 0 <= step <= of <= 999 and of >= 1. */
+/** The `progress: {json}` line for work with several items. Throws on anything but whole numbers with 0 <= step <= of <= MAX_WORK_ITEMS and of >= 1. */
 export function formatProgress(progress: WorkProgress): string {
   const { step, of } = progress;
   if (!Number.isInteger(step) || !Number.isInteger(of) || of < 1 || of > MAX_WORK_ITEMS || step < 0 || step > of) {
@@ -441,8 +442,8 @@ export function parseWorkReport(plaintext: string): WorkReport | null {
   if (attrs.due && DUE_RE.test(attrs.due) && !Number.isNaN(Date.parse(attrs.due))) report.due = attrs.due;
   if (WORK_REPEATS.includes(attrs.repeat as WorkRepeat)) report.repeat = attrs.repeat as WorkRepeat;
   if (attrs.transfer && ID_RE.test(attrs.transfer)) report.transfer = attrs.transfer;
-  const header = /^(\d{1,3})\/(\d{1,3})$/.exec(attrs.step || "");
-  if (header && Number(header[1]) >= 1 && Number(header[2]) >= Number(header[1])) {
+  const header = /^(\d{1,10})\/(\d{1,10})$/.exec(attrs.step || "");
+  if (header && Number(header[1]) >= 1 && Number(header[2]) >= Number(header[1]) && Number(header[2]) <= MAX_WORK_ITEMS) {
     report.step = Number(header[1]);
     report.of = Number(header[2]);
   }

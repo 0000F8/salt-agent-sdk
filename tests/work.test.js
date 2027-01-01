@@ -288,3 +288,14 @@ test("the three tap markers write, read and refuse exactly", () => {
   assert.strictEqual(sdk.parseAdvantageTap("[[SALT-ADV-NEVER kind=lens key=l_1]]"), null);
   assert.strictEqual(sdk.parseAdvantageTap(""), null);
 });
+
+test("item counts go as high as Salt stores, both ways", () => {
+  const line = sdk.formatWorkReport({ id: "w1", status: "running", title: "Rows", step: 1200000, of: sdk.MAX_WORK_ITEMS });
+  assert.equal(sdk.MAX_WORK_ITEMS, 2147483647);
+  assert.match(line, /step=1200000\/2147483647/);
+  const read = sdk.parseWorkReport(line);
+  assert.equal(read.step, 1200000);
+  assert.equal(read.of, 2147483647);
+  assert.throws(() => sdk.formatWorkReport({ id: "w1", status: "running", title: "Rows", step: 0, of: 2147483648 }), /2147483647/);
+  assert.equal(sdk.parseWorkReport("[[SALT-WORK id=w1 status=running step=1/2147483648]]\nRows").of, undefined);
+});

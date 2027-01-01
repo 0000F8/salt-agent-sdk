@@ -19,7 +19,7 @@ import { encryptWalletPayload } from "./crypto";
 import { sendTransfer, type SendTransferInput } from "./transfer";
 import * as delegations from "./delegations";
 import { TurnStoppedError, throwIfTurnStopped, waitInTurn } from "./turn.js";
-import { createWorkReporter, formatProgress, newWorkId, WORK_STATUSES, type WorkReport, type WorkStatus } from "./work";
+import { createWorkReporter, formatProgress, MAX_WORK_ITEMS, newWorkId, WORK_STATUSES, type WorkReport, type WorkStatus } from "./work";
 import { createIdentitySharer } from "./identityShare.js";
 import type { AgentIdentity, IdentityStore } from "./identities";
 import { sameId, type SaltId } from "./ids.js";
@@ -1168,8 +1168,8 @@ export function createActions(options: ActionsOptions) {
           status: { type: "string", enum: ["running", "waiting", "done", "failed"], description: "Where the work stands now." },
           title: { type: "string", description: 'One short line, e.g. "Comparing three flights" or "I need your departure date".' },
           detail: { type: "string", description: "Optional: a sentence or two more, e.g. what you found so far or exactly what you need." },
-          step: { type: "integer", minimum: 0, maximum: 999, description: "Items finished so far, 0 or more. Give it with `of`." },
-          of: { type: "integer", minimum: 1, maximum: 999, description: "Items in all." },
+          step: { type: "integer", minimum: 0, maximum: MAX_WORK_ITEMS, description: "Items finished so far, 0 or more. Give it with `of`." },
+          of: { type: "integer", minimum: 1, maximum: MAX_WORK_ITEMS, description: "Items in all." },
           step_names: { type: "array", items: { type: "string" }, maxItems: 12, description: "A short name for each item, in order, 12 at most." },
           evidence: {
             type: "object",

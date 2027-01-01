@@ -31,7 +31,7 @@ test("step 0 is on the line and left out of the header; 12 names at most", () =>
 });
 
 test("a wrong count is refused, and prose that starts with progress: stays detail", () => {
-  for (const bad of [{ step: 4, of: 3 }, { step: -1, of: 3 }, { step: 1.5, of: 3 }, { step: 0, of: 0 }, { step: 1, of: 1000 }, { step: 1 }, { of: 3 }]) {
+  for (const bad of [{ step: 4, of: 3 }, { step: -1, of: 3 }, { step: 1.5, of: 3 }, { step: 0, of: 0 }, { step: 1, of: 2147483648 }, { step: 1 }, { of: 3 }]) {
     assert.throws(() => sdk.formatWorkReport({ id: "w", status: "running", title: "x", ...bad }), /step/i, JSON.stringify(bad));
   }
   const back = sdk.parseWorkReport("[[SALT-WORK id=w status=running]]\nx\nprogress: halfway there");
