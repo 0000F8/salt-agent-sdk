@@ -5,7 +5,7 @@ history. Starting here, notable changes to `salt-agent-sdk` are recorded
 against the version they ship in; `package.json`'s `version` is bumped
 separately from this file.
 
-## Unreleased
+## 0.50.0 — 2027-01-01
 
 - **Do these accounts still exist (Salt 0.300.10).** `client.accountsExist(apiKey, ids)`, `accountsExistWith` and the action `accounts_exist`: `{exist, gone}`, split over 100; 422s throw `AccountsExistError`. A 404 means the server is older: cannot tell.
 - **A deleted account (Salt 0.300.10).** `onAccountGone` for `account_gone` (delivery kind `account_event`; ids only), and `revokeReason` on `onMandateRevoked`: `grantor_deleted`, `grantee_deleted` or `parent_account_deleted`. Before this, `account_gone` reached `onUnhandledEvent`; it still does without the new handler.
