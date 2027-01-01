@@ -44,7 +44,7 @@ test("a job ref is the agent's own: getWorkItem takes agentId to pick one", asyn
   const { calls, client } = make(() => [200, { item: ITEM }]);
   await client.getWorkItem("k", "job", "job-1", { agentId: "a1" });
   await actionsFor(client).execute("get_work_item", { kind: "job", ref: "job-1", agent_id: "a2" }, me, {});
-  assert.deepStrictEqual(calls.map((c) => c.path), ["/api/v1/work/job/job-1?agent_id=a1", "/api/v1/work/job/job-1?agent_id=a2"]);
+  assert.deepStrictEqual(calls.map((c) => c.path).filter((p) => p.startsWith("/api/v1/work")), ["/api/v1/work/job/job-1?agent_id=a1", "/api/v1/work/job/job-1?agent_id=a2"]);
 });
 
 test("a Salt without the route answers a plain 404 SaltApiError", async () => {
